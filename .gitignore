@@ -1,0 +1,12 @@
+# 编译输出与运行时备份
+out/
+backups/
+*.class
+*.log
+
+# IDE 与系统临时文件
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db

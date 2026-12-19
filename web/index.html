@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>图书借阅管理系统 · Library Management System</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="toast-container" class="toast-container"></div>
+
+  <!-- 登录视图 -->
+  <section id="login-view" class="login-shell">
+    <div class="login-card">
+      <div class="login-hero">
+        <div class="brand-pill">Java Web · 原生 JDBC · MySQL 8.0</div>
+        <h1>图书借阅管理系统</h1>
+        <p class="hero-desc">面向中小型图书馆与高校资料室的轻量化全流程借阅平台，覆盖馆藏多维检索、借还续借事务、滞纳金核算、三类智能预警、Excel 导入导出与哈希链审计留痕。</p>
+        <ul class="hero-points">
+          <li><span>01</span> 严格权限分层：管理员端与读者端独立菜单</li>
+          <li><span>02</span> 事务级借还核销：自动算 30 天应还期与 0.1 元/天滞纳金</li>
+          <li><span>03</span> 安全防护机制：SHA-256 加盐 + 输错 3 次锁定 10 分钟</li>
+        </ul>
+      </div>
+      <div class="login-panel">
+        <h2>账号登录</h2>
+        <p class="muted">请输入管理员账号或 8 位读者借书卡号</p>
+        <form id="login-form" class="stack-form">
+          <div class="field">
+            <label for="login-username">用户编号 / 读者卡号</label>
+            <input id="login-username" type="text" maxlength="20" placeholder="例如 admin 或 R2026001" required />
+          </div>
+          <div class="field">
+            <label for="login-password">登录密码</label>
+            <input id="login-password" type="password" maxlength="20" placeholder="请输入密码" required />
+          </div>
+          <div id="login-error" class="inline-error hidden"></div>
+          <div class="row-actions">
+            <button type="submit" class="btn btn-primary btn-block">立即登录</button>
+            <button type="button" id="btn-login-clear" class="btn btn-ghost">清空</button>
+          </div>
+        </form>
+        <div class="quick-accounts">
+          <div class="quick-title">演示快捷填入：</div>
+          <div class="quick-chips">
+            <button type="button" class="chip" data-user="admin" data-pass="admin123">系统管理员 (admin)</button>
+            <button type="button" class="chip" data-user="librarian" data-pass="lib123456">馆藏管理员 (librarian)</button>
+            <button type="button" class="chip" data-user="R2026001" data-pass="123456">读者吴潇远 (R2026001)</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 主应用工作台 -->
+  <section id="app-view" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-logo">📚</div>
+        <div>
+          <div class="brand-name">图书借阅管理</div>
+          <div class="brand-sub" id="sidebar-role-badge">系统管理员</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="nav-list">
+        <button class="nav-item active" data-tab="dashboard">🏠 首页概览</button>
+        <button class="nav-item" data-tab="books">📖 馆藏图书检索</button>
+        <button class="nav-item admin-only" data-tab="readers">👤 读者与借书卡</button>
+        <button class="nav-item" data-tab="borrows">🔄 借阅与核销</button>
+        <button class="nav-item" data-tab="alerts">🔔 预警与提醒</button>
+        <button class="nav-item admin-only" data-tab="admin">⚙️ 系统与安全管理</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="user-card">
+          <div class="user-avatar" id="user-avatar">管</div>
+          <div class="user-meta">
+            <div class="user-name" id="current-user-name">系统管理员</div>
+            <div class="user-id" id="current-user-id">admin</div>
+          </div>
+        </div>
+        <div class="footer-btns">
+          <button id="btn-open-pwd" class="btn btn-sm btn-outline-light">修改密码</button>
+          <button id="btn-logout" class="btn btn-sm btn-danger-soft">退出登录</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <div>
+          <h2 id="page-title">首页概览</h2>
+          <p id="page-subtitle" class="muted">实时馆藏状态、首屏快捷借还与预警中心</p>
+        </div>
+        <div class="topbar-right">
+          <span class="status-pill" id="topbar-role-pill">在线运行中</span>
+          <button id="btn-refresh-all" class="btn btn-ghost btn-sm">刷新数据</button>
+        </div>
+      </header>
+
+      <div class="content-scroll">
+        <!-- 1. 首页概览 -->
+        <section id="tab-dashboard" class="tab-panel">
+          <div id="admin-dashboard-block">
+            <div class="kpi-grid" id="kpi-grid"></div>
+
+            <!-- 首屏核心快捷借书 / 还书卡片（严格遵循需求 7.1） -->
+            <div class="grid-2 mt-20">
+              <div class="card">
+                <div class="card-head">
+                  <h3>📤 快捷借书登记</h3>
+                  <span class="tag tag-blue">自动校验欠费与库存 · 30天应还</span>
+                </div>
+                <form id="quick-borrow-form" class="inline-form-grid">
+                  <div class="field">
+                    <label>读者卡号（8位）</label>
+                    <input name="readerCardNo" placeholder="如 R2026001" required />
+                  </div>
+                  <div class="field">
+                    <label>图书编号（10位）</label>
+                    <input name="bookNo" placeholder="如 BK20260001" required />
+                  </div>
+                  <div class="field">
+                    <label>借阅天数</label>
+                    <input name="borrowDays" type="number" value="30" min="1" max="90" />
+                  </div>
+                  <div class="field align-end">
+                    <button type="submit" class="btn btn-primary btn-block">确认借书</button>
+                  </div>
+                </form>
+              </div>
+
+              <div class="card">
+                <div class="card-head">
+                  <h3>📥 快捷还书核销</h3>
+                  <span class="tag tag-green">自动算逾期天数与滞纳金</span>
+                </div>
+                <form id="quick-return-form" class="inline-form-grid">
+                  <div class="field">
+                    <label>图书编号（10位）</label>
+                    <input name="bookNo" placeholder="如 BK20260011" required />
+                  </div>
+                  <div class="field">
+                    <label>读者卡号（可选）</label>
+                    <input name="readerCardNo" placeholder="留空自动匹配最早在借" />
+                  </div>
+                  <div class="field checkbox-field">
+                    <label><input type="checkbox" name="payImmediately" checked /> 滞纳金当场缴清</label>
+                  </div>
+                  <div class="field align-end">
+                    <button type="submit" class="btn btn-success btn-block">确认还书</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+
+            <div class="grid-2 mt-20">
+              <div class="card">
+                <div class="card-head">
+                  <h3>🔥 热门图书借阅排行</h3>
+                  <div class="row-actions">
+                    <button class="btn btn-sm btn-ghost" id="btn-export-stats-xlsx">导出 .xlsx</button>
+                    <button class="btn btn-sm btn-ghost" id="btn-export-stats-csv">导出 .csv</button>
+                  </div>
+                </div>
+                <div id="hot-books-list" class="bar-list"></div>
+              </div>
+
+              <div class="card">
+                <div class="card-head">
+                  <h3>🚨 实时预警摘要</h3>
+                  <button class="btn btn-sm btn-ghost" data-jump="alerts">进入预警中心 →</button>
+                </div>
+                <div id="dashboard-alert-summary" class="alert-summary"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 普通读者首页 -->
+          <div id="reader-dashboard-block" class="hidden">
+            <div class="kpi-grid" id="reader-kpi-grid"></div>
+            <div class="card mt-20">
+              <div class="card-head">
+                <h3>📌 我的当前借阅与到期提醒</h3>
+                <button class="btn btn-sm btn-primary" data-jump="books">去检索馆藏图书</button>
+              </div>
+              <div id="reader-home-borrows" class="table-wrap"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. 馆藏图书检索与管理 -->
+        <section id="tab-books" class="tab-panel hidden">
+          <div class="card">
+            <div class="card-head">
+              <h3>🔍 六维度馆藏综合检索</h3>
+              <div class="row-actions admin-only">
+                <button id="btn-open-add-book" class="btn btn-primary btn-sm">+ 新书入库登记</button>
+              </div>
+            </div>
+            <form id="book-search-form" class="filter-grid">
+              <input name="title" placeholder="按书名 / 编号 / ISBN" />
+              <input name="author" placeholder="按作者姓名" />
+              <select name="category">
+                <option value="">全部图书分类</option>
+                <option value="计算机">计算机</option>
+                <option value="文学类">文学类</option>
+                <option value="科技类">科技类</option>
+                <option value="教辅类">教辅类</option>
+                <option value="历史类">历史类</option>
+              </select>
+              <input name="publisher" placeholder="按出版社名称" class="admin-only" />
+              <input name="minAvailable" type="number" min="0" placeholder="最少可借数" class="admin-only" />
+              <input name="maxAvailable" type="number" min="0" placeholder="最多可借数" class="admin-only" />
+              <input name="borrowedFrom" type="date" title="最后借阅起始日期" class="admin-only" />
+              <input name="borrowedTo" type="date" title="最后借阅截止日期" class="admin-only" />
+              <select name="status" class="admin-only">
+                <option value="">全部状态</option>
+                <option value="AVAILABLE">在馆可借</option>
+                <option value="BORROWED">已借出</option>
+                <option value="DAMAGED">损毁台账</option>
+                <option value="LOST">丢失台账</option>
+              </select>
+              <div class="row-actions">
+                <button type="submit" class="btn btn-primary btn-sm">查询</button>
+                <button type="button" id="btn-book-reset" class="btn btn-ghost btn-sm">重置</button>
+              </div>
+            </form>
+            <div id="books-table-wrap" class="table-wrap mt-16"></div>
+          </div>
+        </section>
+
+        <!-- 3. 读者与借书卡管理 -->
+        <section id="tab-readers" class="tab-panel hidden">
+          <div class="card">
+            <div class="card-head">
+              <h3>👤 读者档案与借书卡管理</h3>
+              <div class="row-actions">
+                <button id="btn-open-add-reader" class="btn btn-primary btn-sm">+ 新读者开户</button>
+                <label class="btn btn-ghost btn-sm file-btn">
+                  📥 Excel/CSV 批量导入
+                  <input id="input-import-readers" type="file" accept=".xlsx,.csv" hidden />
+                </label>
+              </div>
+            </div>
+            <form id="reader-search-form" class="filter-grid compact">
+              <input name="keyword" placeholder="搜索卡号 / 姓名 / 手机号 / 班级" />
+              <select name="status">
+                <option value="">全部账号状态</option>
+                <option value="NORMAL">正常</option>
+                <option value="FROZEN">已挂失冻结</option>
+              </select>
+              <button type="submit" class="btn btn-primary btn-sm">筛选</button>
+            </form>
+            <div id="readers-table-wrap" class="table-wrap mt-16"></div>
+          </div>
+        </section>
+
+        <!-- 4. 借阅记录、续借、滞纳金试算与导出 -->
+        <section id="tab-borrows" class="tab-panel hidden">
+          <div class="card">
+            <div class="card-head">
+              <h3>📋 借阅记录台账与清单导出</h3>
+              <div class="row-actions admin-only">
+                <button id="btn-open-fine-calc" class="btn btn-ghost btn-sm">🧮 滞纳金核算器</button>
+                <button id="btn-export-borrows-xlsx" class="btn btn-primary btn-sm">导出清单 (.xlsx)</button>
+                <button id="btn-export-borrows-csv" class="btn btn-ghost btn-sm">导出 (.csv)</button>
+              </div>
+            </div>
+            <form id="borrow-search-form" class="filter-grid compact">
+              <input name="readerCardNo" placeholder="读者卡号" class="admin-only" />
+              <input name="bookNo" placeholder="图书编号" />
+              <select name="status">
+                <option value="">全部借阅状态</option>
+                <option value="BORROWED">在借中</option>
+                <option value="OVERDUE">已逾期</option>
+                <option value="RETURNED">已归还</option>
+              </select>
+              <input name="dateFrom" type="date" title="借书开始日期" />
+              <input name="dateTo" type="date" title="借书结束日期" />
+              <button type="submit" class="btn btn-primary btn-sm">筛选</button>
+            </form>
+            <div id="borrows-table-wrap" class="table-wrap mt-16"></div>
+          </div>
+        </section>
+
+        <!-- 5. 预警与提醒中心 -->
+        <section id="tab-alerts" class="tab-panel hidden">
+          <div class="card admin-only mb-20">
+            <div class="card-head">
+              <h3>🎚️ 报警点与业务规则配置</h3>
+              <span class="muted" id="alert-last-scan">后台定时扫描线程运行中</span>
+            </div>
+            <form id="settings-form" class="filter-grid">
+              <div class="field">
+                <label>还书到期提前提醒(天)</label>
+                <input name="due_soon_days" type="number" min="1" max="30" />
+              </div>
+              <div class="field">
+                <label>图书库存报警阈值(册)</label>
+                <input name="low_stock_threshold" type="number" min="1" max="50" />
+              </div>
+              <div class="field">
+                <label>超期未还提醒阈值(天)</label>
+                <input name="overdue_alert_days" type="number" min="1" max="60" />
+              </div>
+              <div class="field">
+                <label>单日滞纳金费率(元/天)</label>
+                <input name="daily_fine_rate" type="number" step="0.05" min="0.05" />
+              </div>
+              <div class="field">
+                <label>默认借阅天数(天)</label>
+                <input name="default_borrow_days" type="number" min="7" max="90" />
+              </div>
+              <div class="field align-end">
+                <button type="submit" class="btn btn-primary">保存配置</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="grid-3">
+            <div class="card">
+              <div class="card-head"><h3>⏰ 即将到期提醒</h3></div>
+              <div id="alert-due-soon"></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>🚨 超期未还跟进</h3></div>
+              <div id="alert-overdue"></div>
+            </div>
+            <div class="card admin-only">
+              <div class="card-head"><h3>📦 低库存补购报警</h3></div>
+              <div id="alert-low-stock"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 6. 系统与安全管理（仅管理员） -->
+        <section id="tab-admin" class="tab-panel hidden">
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <h3>💾 数据库备份与恢复</h3>
+                <button id="btn-create-backup" class="btn btn-primary btn-sm">立即生成 SQL 备份</button>
+              </div>
+              <div id="backups-table-wrap" class="table-wrap"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h3>🖥️ JVM 与运行环境监控</h3>
+                <span class="tag tag-blue">实时读取 RuntimeMXBean</span>
+              </div>
+              <div id="runtime-info-box" class="kv-grid"></div>
+            </div>
+          </div>
+
+          <div class="card mt-20">
+            <div class="card-head"><h3>🔐 用户访问权限设置</h3></div>
+            <div id="users-table-wrap" class="table-wrap"></div>
+          </div>
+
+          <div class="card mt-20">
+            <div class="card-head">
+              <h3>🛡️ 管理员操作日志（SHA-256 哈希链加密留痕）</h3>
+              <span class="tag tag-green">防篡改链式摘要</span>
+            </div>
+            <div id="logs-table-wrap" class="table-wrap"></div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </section>
+
+  <!-- 通用弹窗容器 -->
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3 id="modal-title">弹窗</h3>
+        <button id="modal-close" class="icon-btn">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
