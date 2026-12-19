@@ -185,83 +185,139 @@
       };
       const daysInput = $('#quick-borrow-days');
       if (daysInput) daysInput.value = state.settings.default_borrow_days;
+      const borrowHint = $('#quick-borrow-hint');
+      if (borrowHint) borrowHint.textContent = `默认借期 ${state.settings.default_borrow_days} 天 · 自动核验欠费与逾期`;
     }
     const isAdmin = state.user.role === 'ADMIN';
     $('#admin-dashboard-block').classList.toggle('hidden', !isAdmin);
     $('#reader-dashboard-block').classList.toggle('hidden', isAdmin);
 
+    const a = data.alerts || { overdue: [], dueSoon: [], lowStock: [], thresholds: { dueSoonDays: 3, lowStockThreshold: 2 } };
+    const alertBadge = $('#nav-alert-badge');
+    if (alertBadge) {
+      const alertTotal = (a.overdue ? a.overdue.length : 0)
+        + (a.dueSoon ? a.dueSoon.length : 0)
+        + (isAdmin && a.lowStock ? a.lowStock.length : 0);
+      alertBadge.textContent = String(alertTotal);
+      alertBadge.classList.toggle('hidden', alertTotal <= 0);
+    }
+
     if (isAdmin) {
       const c = data.counts;
+      const rateText = state.settings.daily_fine_rate || '0.10';
       $('#kpi-grid').innerHTML = `
         <div class="kpi-card">
-          <div class="kpi-label">馆藏总册数 / 书目</div>
-          <div class="kpi-value">${c.totalBooks} <span class="muted">/ ${c.bookTitles}种</span></div>
-          <div class="kpi-sub">当前可借 ${c.availableBooks} 册</div>
+          <div class="kpi-top">
+            <span class="kpi-label">馆藏总册数 / 书目</span>
+            <span class="kpi-badge cobalt"><svg class="ico" viewBox="0 0 24 24"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg></span>
+          </div>
+          <div class="kpi-value-row">
+            <span class="kpi-num">${c.totalBooks}</span>
+            <span class="kpi-unit">/ ${c.bookTitles}种</span>
+          </div>
+          <div class="kpi-sub teal">当前可借 ${c.availableBooks} 册</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">注册读者人数</div>
-          <div class="kpi-value">${c.totalReaders}</div>
+          <div class="kpi-top">
+            <span class="kpi-label">注册读者人数</span>
+            <span class="kpi-badge teal"><svg class="ico" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg></span>
+          </div>
+          <div class="kpi-value-row">
+            <span class="kpi-num">${c.totalReaders}</span>
+            <span class="kpi-unit">人</span>
+          </div>
           <div class="kpi-sub">累计借阅记录 ${c.totalBorrowRecords} 笔</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">当前在借 / 已逾期</div>
-          <div class="kpi-value" style="color:${c.overdueBorrows > 0 ? '#dc2626' : '#059669'}">${c.activeBorrows} <span class="muted">/ ${c.overdueBorrows}逾期</span></div>
-          <div class="kpi-sub">滞纳金默认 0.10 元/天</div>
+          <div class="kpi-top">
+            <span class="kpi-label">当前在借 / 已逾期</span>
+            <span class="kpi-badge rose"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span>
+          </div>
+          <div class="kpi-value-row">
+            <span class="kpi-num">${c.activeBorrows}</span>
+            <span class="kpi-unit ${c.overdueBorrows > 0 ? 'rose' : ''}">/ ${c.overdueBorrows}逾期</span>
+          </div>
+          <div class="kpi-sub">滞纳金默认 ${esc(rateText)} 元/天</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">低库存 / 损毁丢失</div>
-          <div class="kpi-value" style="color:#d97706">${data.alerts.lowStock.length} <span class="muted">/ ${c.damagedOrLost}异常</span></div>
+          <div class="kpi-top">
+            <span class="kpi-label">低库存 / 损毁丢失</span>
+            <span class="kpi-badge amber"><svg class="ico" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg></span>
+          </div>
+          <div class="kpi-value-row">
+            <span class="kpi-num">${a.lowStock.length}</span>
+            <span class="kpi-unit amber">/ ${c.damagedOrLost}异常</span>
+          </div>
           <div class="kpi-sub">可在馆藏与预警中心处理</div>
         </div>
       `;
 
       const maxTimes = Math.max(1, ...data.hotBooks.map((b) => b.borrowTimes));
       $('#hot-books-list').innerHTML = data.hotBooks.slice(0, 6).map((b, idx) => `
-        <div class="bar-row">
-          <div><strong>#${idx + 1} ${esc(b.title)}</strong> <span class="muted">(${esc(b.author)})</span></div>
-          <div class="mono">${b.borrowTimes} 次</div>
-          <div class="bar-track"><div class="bar-fill" style="width:${Math.max(8, (b.borrowTimes / maxTimes) * 100)}%"></div></div>
+        <div class="rank-row ${idx === 0 ? 'is-top1' : ''}">
+          <div class="rank-title-cell">
+            <span class="rank-num ${idx === 0 ? 'top1' : ''}">#${idx + 1}</span>
+            <span class="rank-book-title" title="${esc(b.title)}">${esc(b.title)}</span>
+          </div>
+          <div class="rank-author" title="${esc(b.author)}">${esc(b.author)}</div>
+          <div class="rank-track"><div class="rank-fill" style="width:${Math.max(12, (b.borrowTimes / maxTimes) * 100)}%"></div></div>
+          <div class="rank-count">${b.borrowTimes} 次</div>
         </div>
       `).join('');
 
-      const a = data.alerts;
       $('#dashboard-alert-summary').innerHTML = `
         <div class="alert-item ${a.overdue.length ? 'danger' : ''}">
-          <strong>🚨 超期未还：${a.overdue.length} 笔</strong>
-          <div class="muted">${a.overdue.length ? `最长已逾期 ${a.overdue[0].actualOverdueDays} 天（${esc(a.overdue[0].readerName)} - 《${esc(a.overdue[0].bookTitle)}》）` : '当前无超期未还记录'}</div>
+          <div class="alert-item-head"><span class="dot dot-danger"></span>超期未还：${a.overdue.length} 笔</div>
+          <p class="alert-item-desc">${a.overdue.length ? `最长已逾期 ${a.overdue[0].actualOverdueDays} 天 · ${esc(a.overdue[0].readerName)} - 《${esc(a.overdue[0].bookTitle)}》` : '当前无超期未还记录'}</p>
         </div>
         <div class="alert-item ${a.dueSoon.length ? 'warn' : ''}">
-          <strong>⏰ ${a.thresholds.dueSoonDays} 天内即将到期：${a.dueSoon.length} 笔</strong>
-          <div class="muted">${a.dueSoon.length ? `最近到期：${esc(a.dueSoon[0].readerName)} 的《${esc(a.dueSoon[0].bookTitle)}》（剩余 ${a.dueSoon[0].daysLeft} 天）` : '近期无到期图书'}</div>
+          <div class="alert-item-head"><span class="dot dot-warn"></span>${a.thresholds.dueSoonDays} 天内即将到期：${a.dueSoon.length} 笔</div>
+          <p class="alert-item-desc">${a.dueSoon.length ? `最近到期：${esc(a.dueSoon[0].readerName)} 的《${esc(a.dueSoon[0].bookTitle)}》（剩余 ${a.dueSoon[0].daysLeft} 天）` : '近期无到期图书'}</p>
         </div>
-        <div class="alert-item ${a.lowStock.length ? 'warn' : ''}">
-          <strong>📦 低库存预警（&lt;${a.thresholds.lowStockThreshold}册）：${a.lowStock.length} 种</strong>
-          <div class="muted">${a.lowStock.slice(0, 3).map((b) => `《${esc(b.title)}》(余${b.availableCount})`).join('、') || '库存充足'}</div>
+        <div class="alert-item ${a.lowStock.length ? 'info' : ''}">
+          <div class="alert-item-head"><span class="dot dot-cobalt"></span>低库存预警（&lt;${a.thresholds.lowStockThreshold}册）：${a.lowStock.length} 种</div>
+          <p class="alert-item-desc">${a.lowStock.slice(0, 3).map((b) => `《${esc(b.title)}》(余${b.availableCount})`).join('、') || '库存充足'}</p>
         </div>
       `;
     } else {
       const p = data.myProfile || {};
       const myBorrows = data.myBorrows || [];
       const activeCnt = myBorrows.filter((r) => r.status === 'BORROWED' || r.status === 'OVERDUE').length;
+      const unpaid = Number(p.unpaidFine || 0);
       $('#reader-kpi-grid').innerHTML = `
         <div class="kpi-card">
-          <div class="kpi-label">我的借书卡号</div>
-          <div class="kpi-value mono">${esc(p.cardNo)}</div>
+          <div class="kpi-top">
+            <span class="kpi-label">我的借书卡号</span>
+            <span class="kpi-badge cobalt"><svg class="ico" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg></span>
+          </div>
+          <div class="kpi-value-row"><span class="kpi-num mono-sm">${esc(p.cardNo)}</span></div>
           <div class="kpi-sub">${esc(p.department)} · ${statusTag(p.status)}</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">当前在借图书</div>
-          <div class="kpi-value">${activeCnt}</div>
+          <div class="kpi-top">
+            <span class="kpi-label">当前在借图书</span>
+            <span class="kpi-badge teal"><svg class="ico" viewBox="0 0 24 24"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg></span>
+          </div>
+          <div class="kpi-value-row"><span class="kpi-num">${activeCnt}</span><span class="kpi-unit">册</span></div>
           <div class="kpi-sub">累计借阅 ${p.totalBorrowCount || 0} 次</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">待缴滞纳金</div>
-          <div class="kpi-value" style="color:${Number(p.unpaidFine) > 0 ? '#dc2626' : '#059669'}">¥${Number(p.unpaidFine || 0).toFixed(2)}</div>
-          <div class="kpi-sub">${Number(p.unpaidFine) > 0 ? '请至服务台结清' : '信用良好'}</div>
+          <div class="kpi-top">
+            <span class="kpi-label">待缴滞纳金</span>
+            <span class="kpi-badge ${unpaid > 0 ? 'rose' : 'teal'}"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v12"/><path d="M8 10h8"/><path d="M8 14h8"/></svg></span>
+          </div>
+          <div class="kpi-value-row"><span class="kpi-num" style="color:${unpaid > 0 ? 'var(--danger)' : 'var(--secondary)'}">¥${unpaid.toFixed(2)}</span></div>
+          <div class="kpi-sub ${unpaid > 0 ? 'rose' : 'teal'}">${unpaid > 0 ? '请至服务台结清' : '信用良好'}</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">临期 / 逾期提醒</div>
-          <div class="kpi-value" style="color:#d97706">${data.alerts.dueSoon.length} / ${data.alerts.overdue.length}</div>
+          <div class="kpi-top">
+            <span class="kpi-label">临期 / 逾期提醒</span>
+            <span class="kpi-badge amber"><svg class="ico" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></span>
+          </div>
+          <div class="kpi-value-row">
+            <span class="kpi-num">${a.dueSoon.length}</span>
+            <span class="kpi-unit ${a.overdue.length > 0 ? 'rose' : 'amber'}">/ ${a.overdue.length}逾期</span>
+          </div>
           <div class="kpi-sub">请按期归还或申请续借</div>
         </div>
       `;
@@ -420,24 +476,24 @@
     $('#alert-due-soon').innerHTML = data.dueSoon.length
       ? `<div class="alert-list">${data.dueSoon.map((i) => `
           <div class="alert-item warn">
-            <strong>《${esc(i.bookTitle)}》</strong>
-            <div class="muted">读者：${esc(i.readerName)} (${esc(i.readerCardNo)}) · 应还：${esc(i.dueDate)}（剩 ${i.daysLeft} 天）</div>
+            <div class="alert-item-head"><span class="dot dot-warn"></span>《${esc(i.bookTitle)}》</div>
+            <p class="alert-item-desc">读者：${esc(i.readerName)} (${esc(i.readerCardNo)}) · 应还：${esc(i.dueDate)}（剩 ${i.daysLeft} 天）</p>
           </div>`).join('')}</div>`
       : '<p class="muted">暂无临近到期图书。</p>';
 
     $('#alert-overdue').innerHTML = data.overdue.length
       ? `<div class="alert-list">${data.overdue.map((i) => `
           <div class="alert-item danger">
-            <strong>《${esc(i.bookTitle)}》 已逾期 ${i.actualOverdueDays} 天</strong>
-            <div class="muted">读者：${esc(i.readerName)} (${esc(i.readerPhone || i.readerCardNo)}) · 预计滞纳金 ¥${Number(i.fineAmount || 0).toFixed(2)}</div>
+            <div class="alert-item-head"><span class="dot dot-danger"></span>《${esc(i.bookTitle)}》 已逾期 ${i.actualOverdueDays} 天</div>
+            <p class="alert-item-desc">读者：${esc(i.readerName)} (${esc(i.readerPhone || i.readerCardNo)}) · 预计滞纳金 ¥${Number(i.fineAmount || 0).toFixed(2)}</p>
           </div>`).join('')}</div>`
       : '<p class="muted">暂无超期未还记录。</p>';
 
     $('#alert-low-stock').innerHTML = data.lowStock.length
       ? `<div class="alert-list">${data.lowStock.map((b) => `
-          <div class="alert-item warn">
-            <strong>《${esc(b.title)}》 仅余 ${b.availableCount} / ${b.totalCount} 册</strong>
-            <div class="muted">编号：${esc(b.bookNo)} · 架位：${esc(b.shelfLocation)}</div>
+          <div class="alert-item info">
+            <div class="alert-item-head"><span class="dot dot-cobalt"></span>《${esc(b.title)}》 仅余 ${b.availableCount} / ${b.totalCount} 册</div>
+            <p class="alert-item-desc">编号：${esc(b.bookNo)} · 架位：${esc(b.shelfLocation)}</p>
           </div>`).join('')}</div>`
       : '<p class="muted">当前馆藏库存充足。</p>';
   }
@@ -542,6 +598,14 @@
     $('#login-password').value = '';
     $('#login-error').classList.add('hidden');
   });
+
+  const btnTogglePwd = $('#btn-toggle-pwd');
+  if (btnTogglePwd) {
+    btnTogglePwd.addEventListener('click', () => {
+      const pwd = $('#login-password');
+      pwd.type = pwd.type === 'password' ? 'text' : 'password';
+    });
+  }
 
   $$('.chip').forEach((chip) => {
     chip.addEventListener('click', () => {

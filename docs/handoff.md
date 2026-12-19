@@ -25,7 +25,7 @@
   - `LibraryApplication`：主启动类，初始化 `HttpServer`、固定线程池 `Executors.newFixedThreadPool(16)`、`AlertScheduler` 后台预警线程与优雅停机钩子；
   - `ApiHandler`：RESTful API 统一路由、Bearer Token 鉴权、角色权限拦截、文件流上传/下载与全局异常转中文 JSON；
   - `StaticFileHandler`：单页前端静态资源服务（防目录穿越）；
-  - `web/index.html`、`web/styles.css`、`web/app.js`：现代单页 Web 前端（管理员端 & 普通读者端严格权限分离）。
+  - `web/index.html`、`web/styles.css`、`web/app.js`：现代单页 Web 前端（基于 Google Stitch 方案 B `DESIGN.md` 极简现代 SaaS 设计规范，零外部 CDN 离线原生 CSS + 内联 SVG 实现，管理员端 & 普通读者端严格权限分离）。
 - **业务逻辑层**（`com.library.service`）：
   - `AuthService`：登录校验、连续输错 3 次锁定 10 分钟、Token 会话、修改密码（>= 6 位）；
   - `LibraryService`：完整实现需求规格说明书 18 项功能，借书/还书/续借全部采用 JDBC 事务保障原子性；
@@ -49,22 +49,23 @@
 ---
 
 ## 4. 测试与实机验收记录
-- **JUnit 4 自动化测试**（`test/com/library/LibrarySystemTest.java`）：**16/16 全绿通过（耗时 10.929 s）**，`@BeforeClass` 自动快照、`@AfterClass` 自动还原数据库并清理临时备份，幂等无污染。
+- **JUnit 4 自动化测试**（`test/com/library/LibrarySystemTest.java`）：**16/16 全绿通过（本机转发 `1.292 s`）**，`@BeforeClass` 自动快照、`@AfterClass` 自动还原数据库并清理临时备份，幂等无污染。
   - 覆盖：密码加盐校验、中文 JSON 往返与残缺 `\u` 拦截、原生 `.xlsx` 数值单元格与 `.csv` 往返、滞纳金计算、细粒度权限（`librarian` / `R2026005` 403 拦截）、改权/改密后旧 Token 立即吊销、读者 `?status=LOST/DAMAGED` 绕过拦截、HTTP `/api/admin/runtime` 鉴权与禁用 URL `?token=`、`R2026002` 未还逾期拦截、恢复图书库存扣除在借数、4 线程并发还书防重复计费、多人同借未填卡号拦截、批量导入行级异常隔离、`updateSettings` 边界校验与 `admin` 防禁用、连续 3 次输错锁定 10 分钟、哈希链完整性校验（含创世记录）+ 篡改检出 + 备份恢复一致性。
-- **Chrome 实机高清截图**（均保存在 `docs/screenshots/`）：
-  1. `01-login.png` — 双栏登录页与演示账号快捷入口
-  2. `02-admin-dashboard.png` — 管理员首页概览（KPI + 首屏快捷借还 + 热门排行 + 实时预警）
+- **Chrome 实机高清截图**（均保存在 `docs/screenshots/`，1440×900 统一按方案 B 视觉体系重拍）：
+  1. `01-login.png` — 浅色分栏登录页、密码显隐切换与演示账号快捷入口
+  2. `02-admin-dashboard.png` — 管理员首页概览（4 项 KPI + 对称快捷借还 + 热门排行 + 三色预警摘要）
   3. `03-books-search.png` — 馆藏图书 6 维度检索与损毁/丢失台账
-  4. `04-readers.png` — 读者档案、8 位卡号、挂失/解冻、滞纳金缴清与 Excel/CSV 导入
+  4. `04-readers.png` — 读者档案、8 位卡号、编辑、挂失/解冻、滞纳金缴清与 Excel/CSV 导入
   5. `05-borrows.png` — 借阅记录台账、续借/归还、滞纳金核算器与 `.xlsx`/`.csv` 导出
-  6. `06-alerts.png` — 报警点阈值动态配置与三类预警清单
-  7. `07-admin-system.png` — SQL 备份/恢复、JVM 运行监控、用户权限设置与 SHA-256 哈希链日志
+  6. `06-alerts.png` — 报警点阈值动态配置与三色预警清单
+  7. `07-admin-system.png` — SQL 备份/恢复、JVM 运行监控与用户访问权限设置
   8. `08-reader-portal.png` — 普通读者端（权限隔离视图 + 个人借书卡 + 自助续借）
+  9. `09-audit-log-verify.png` — SHA-256 哈希链审计操作日志与一键完整性校验通过徽章
 
 ---
 
 ## 5. `< 4 分钟` 演示视频录屏分镜建议
-- **0:00 - 0:45（环境与源码架构）**：VS Code 展示三层目录结构（`web` / `service` / `dao` / `util`），终端运行 `pwsh -File .\scripts\test.ps1` 展示 9/9 JUnit 全绿，随后 `pwsh -File .\scripts\run.ps1` 展示 JVM 参数与启动日志。
+- **0:00 - 0:45（环境与源码架构）**：VS Code 展示三层目录结构（`web` / `service` / `dao` / `util`），终端运行 `powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1` 展示 16/16 JUnit 全绿，随后 `run.ps1` 展示 JVM 参数与启动日志。
 - **0:45 - 1:30（登录安全与首屏快捷借还）**：Chrome 打开 `http://127.0.0.1:8088`，登录管理员 `admin`，展示首屏 KPI、快捷借书（演示欠费读者 `R2026003` 被拦截 + 正常读者 `R2026001` 成功借书）与快捷还书核销。
 - **1:30 - 2:30（多维检索、读者管理与导出）**：演示 6 维度图书检索与损毁/丢失台账；读者开户自动生成 8 位卡号；借阅清单导出 `.xlsx` 与滞纳金核算器。
 - **2:30 - 3:20（预警中心与系统安全）**：展示三类预警（到期/逾期/低库存）及阈值调整；展示「系统与安全管理」中的一键 SQL 备份、JVM 监控、权限配置与 SHA-256 哈希链操作日志。
