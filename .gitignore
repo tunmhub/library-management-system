@@ -4,6 +4,9 @@ backups/
 *.class
 *.log
 
+# 本地敏感配置文件（请参考 config.properties.example 创建）
+config.properties
+
 # IDE 与系统临时文件
 .idea/
 *.iml

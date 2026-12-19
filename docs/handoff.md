@@ -33,8 +33,8 @@
 - **数据访问层**（`com.library.dao`）：
   - `UserDao`、`ReaderDao`、`BookDao`、`BorrowRecordDao`、`OperationLogDao`、`SettingsDao`，全部采用 `PreparedStatement` 防 SQL 注入。
 - **核心工具与配置层**（`com.library.config` / `com.library.util` / `com.library.exception`）：
-  - `AppConfig`、`DatabaseManager`（**纯 JDK `ArrayBlockingQueue` + 动态代理 `Connection` 轻量连接池**，将 WSL 跨虚拟网卡 9 项集成测试耗时从 **258.1 s 降至 5.36 s**，提速 48 倍！）、`AppException`；
-  - `PasswordUtil`（SHA-256 + 随机盐）、`JsonUtil`（零依赖 JSON 解析与序列化）、`ExcelUtil`（纯 JDK ZIP/XML 支持原生 `.xlsx` 与 UTF-8 BOM `.csv` 导入导出）、`BackupUtil`（纯 JDBC 全表 SQL 备份与事务恢复）。
+  - `AppConfig`（支持 `-D` > 环境变量 `LIBRARY_*` > `config.properties`）、`DatabaseManager`（**纯 JDK `Semaphore(16)` + `ArrayBlockingQueue` + 动态代理 `Connection` 轻量连接池**，硬上限 16 连接、空闲探活 `isValid(1)`、停机钩子释放；曾将跨 WSL 延迟从 258.1 s 降至 5.36 s）、`AppException`；
+  - `PasswordUtil`（SHA-256 + 随机盐）、`JsonUtil`（零依赖 JSON 解析与序列化，含 `\uXXXX` 边界检查）、`ExcelUtil`（纯 JDK ZIP/XML 支持原生 `.xlsx` 数值单元格与 UTF-8 BOM `.csv` 导入导出，含 ZIP 解压 10 MB 防炸弹限制）、`BackupUtil`（纯 JDBC 全表 SQL 备份与事务恢复）。
 
 ---
 
@@ -49,8 +49,8 @@
 ---
 
 ## 4. 测试与实机验收记录
-- **JUnit 4 自动化测试**（`test/com/library/LibrarySystemTest.java`）：**9/9 全绿通过（耗时 5.364 s）**
-  - 覆盖：密码加盐校验、中文 JSON 往返、原生 `.xlsx`/`.csv` 往返、滞纳金计算、管理员/读者权限隔离、连续 3 次输错锁定 10 分钟、6 维度检索与读者过滤损毁/丢失、欠费/冻结/损毁拦截、借书→续借（限 1 次）→还书完整事务、SQL 备份与哈希链日志。
+- **JUnit 4 自动化测试**（`test/com/library/LibrarySystemTest.java`）：**16/16 全绿通过（耗时 10.929 s）**，`@BeforeClass` 自动快照、`@AfterClass` 自动还原数据库并清理临时备份，幂等无污染。
+  - 覆盖：密码加盐校验、中文 JSON 往返与残缺 `\u` 拦截、原生 `.xlsx` 数值单元格与 `.csv` 往返、滞纳金计算、细粒度权限（`librarian` / `R2026005` 403 拦截）、改权/改密后旧 Token 立即吊销、读者 `?status=LOST/DAMAGED` 绕过拦截、HTTP `/api/admin/runtime` 鉴权与禁用 URL `?token=`、`R2026002` 未还逾期拦截、恢复图书库存扣除在借数、4 线程并发还书防重复计费、多人同借未填卡号拦截、批量导入行级异常隔离、`updateSettings` 边界校验与 `admin` 防禁用、连续 3 次输错锁定 10 分钟、哈希链完整性校验（含创世记录）+ 篡改检出 + 备份恢复一致性。
 - **Chrome 实机高清截图**（均保存在 `docs/screenshots/`）：
   1. `01-login.png` — 双栏登录页与演示账号快捷入口
   2. `02-admin-dashboard.png` — 管理员首页概览（KPI + 首屏快捷借还 + 热门排行 + 实时预警）

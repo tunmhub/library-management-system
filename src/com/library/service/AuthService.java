@@ -7,16 +7,20 @@ import com.library.util.PasswordUtil;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 身份认证与会话服务：
- * - 登录密码校验 + 连续 3 次输错自动锁定 10 分钟；
- * - 内存 Token 会话管理（线程安全 ConcurrentHashMap）；
- * - 修改密码（新密码长度 >= 6 位）。
+ * - 登录密码校验 + 连续 3 次输错自动锁定 10 分钟（统一报错文案减少账号枚举风险）；
+ * - 细粒度 permissions 权限集合解析（ALL 放行全部权限）；
+ * - 修改密码或管理员修改权限/禁用账号后立即吊销该用户全部旧 Token；
+ * - 支持定时清理过期 Token，避免内存泄漏。
  */
 public class AuthService {
     private static final int MAX_FAILED_ATTEMPTS = 3;
@@ -27,6 +31,7 @@ public class AuthService {
         public final String username;
         public final String role;
         public final String permissions;
+        public final Set<String> permissionSet;
         public final String readerCardNo;
         public final String displayName;
         public final LocalDateTime expiresAt;
@@ -36,7 +41,13 @@ public class AuthService {
             this.token = token;
             this.username = username;
             this.role = role;
-            this.permissions = permissions;
+            this.permissions = permissions == null ? "" : permissions;
+            Set<String> set = new HashSet<>();
+            for (String part : this.permissions.split(",")) {
+                String p = part.trim().toUpperCase();
+                if (!p.isEmpty()) set.add(p);
+            }
+            this.permissionSet = Collections.unmodifiableSet(set);
             this.readerCardNo = readerCardNo;
             this.displayName = displayName;
             this.expiresAt = expiresAt;
@@ -46,11 +57,22 @@ public class AuthService {
             return "ADMIN".equalsIgnoreCase(role);
         }
 
+        public boolean isSuperAdmin() {
+            return isAdmin() && permissionSet.contains("ALL");
+        }
+
+        public boolean hasPermission(String permission) {
+            if (permission == null || permission.isBlank()) return true;
+            if (permissionSet.contains("ALL")) return true;
+            return permissionSet.contains(permission.trim().toUpperCase());
+        }
+
         public Map<String, Object> toMap() {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("username", username);
             m.put("role", role);
             m.put("permissions", permissions);
+            m.put("isSuperAdmin", isSuperAdmin());
             m.put("readerCardNo", readerCardNo);
             m.put("displayName", displayName);
             return m;
@@ -70,9 +92,10 @@ public class AuthService {
         if (username == null || username.isBlank() || password == null || password.isBlank()) {
             throw AppException.badRequest("请输入账号和密码");
         }
-        Map<String, Object> user = userDao.findByUsername(username.trim());
+        String uname = username.trim();
+        Map<String, Object> user = userDao.findByUsername(uname);
         if (user == null) {
-            throw AppException.unauthorized("账号不存在或密码错误");
+            throw AppException.unauthorized("账号不存在或密码错误（连续输错 3 次将临时锁定 10 分钟）");
         }
         String status = String.valueOf(user.get("status"));
         if ("DISABLED".equals(status)) {
@@ -91,19 +114,18 @@ public class AuthService {
             int failed = ((Number) user.get("failedAttempts")).intValue() + 1;
             if (failed >= MAX_FAILED_ATTEMPTS) {
                 LocalDateTime until = now.plusMinutes(LOCK_MINUTES);
-                userDao.updateLoginFailure(username.trim(), failed, until);
-                logDao.append(username.trim(), String.valueOf(user.get("role")),
-                        "LOGIN_LOCKED", "USER", username.trim(),
+                userDao.updateLoginFailure(uname, failed, until);
+                logDao.appendBestEffort(uname, String.valueOf(user.get("role")),
+                        "LOGIN_LOCKED", "USER", uname,
                         "连续输错密码3次，账号临时锁定10分钟");
                 throw AppException.forbidden("密码连续输错 3 次，账号已临时锁定 10 分钟");
             } else {
-                userDao.updateLoginFailure(username.trim(), failed, null);
-                int remain = MAX_FAILED_ATTEMPTS - failed;
-                throw AppException.unauthorized("密码错误，还可尝试 " + remain + " 次");
+                userDao.updateLoginFailure(uname, failed, null);
+                throw AppException.unauthorized("账号不存在或密码错误（连续输错 3 次将临时锁定 10 分钟）");
             }
         }
 
-        userDao.resetLoginFailure(username.trim());
+        userDao.resetLoginFailure(uname);
         String token = UUID.randomUUID().toString().replace("-", "");
         SessionUser session = new SessionUser(
                 token,
@@ -115,7 +137,7 @@ public class AuthService {
                 now.plusHours(12)
         );
         sessions.put(token, session);
-        logDao.append(session.username, session.role, "LOGIN_SUCCESS", "USER", session.username, "用户登录系统");
+        logDao.appendBestEffort(session.username, session.role, "LOGIN_SUCCESS", "USER", session.username, "用户登录系统");
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("token", token);
@@ -139,9 +161,41 @@ public class AuthService {
         if (token != null) {
             SessionUser removed = sessions.remove(token.trim());
             if (removed != null) {
-                logDao.append(removed.username, removed.role, "LOGOUT", "USER", removed.username, "用户退出登录");
+                logDao.appendBestEffort(removed.username, removed.role, "LOGOUT", "USER", removed.username, "用户退出登录");
             }
         }
+    }
+
+    /**
+     * 立即吊销指定用户的所有活跃会话 Token（用于改密、禁用、降权或权限变更）。
+     */
+    public int revokeUserSessions(String username) {
+        if (username == null || username.isBlank()) return 0;
+        int count = 0;
+        for (Map.Entry<String, SessionUser> entry : sessions.entrySet()) {
+            if (username.equals(entry.getValue().username)) {
+                if (sessions.remove(entry.getKey(), entry.getValue())) {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    /**
+     * 清理所有已过期会话。
+     */
+    public int purgeExpiredSessions() {
+        LocalDateTime now = LocalDateTime.now();
+        int removed = 0;
+        for (Map.Entry<String, SessionUser> entry : sessions.entrySet()) {
+            if (entry.getValue().expiresAt.isBefore(now)) {
+                if (sessions.remove(entry.getKey(), entry.getValue())) {
+                    removed++;
+                }
+            }
+        }
+        return removed;
     }
 
     public void changePassword(SessionUser session, String oldPassword, String newPassword, String confirmPassword) throws Exception {
@@ -164,6 +218,8 @@ public class AuthService {
         String newSalt = PasswordUtil.generateSalt();
         String newHash = PasswordUtil.hashPassword(newSalt, newPassword);
         userDao.updatePassword(session.username, newSalt, newHash);
-        logDao.append(session.username, session.role, "CHANGE_PASSWORD", "USER", session.username, "修改个人登录密码");
+        // 改密后立即吊销该用户所有旧会话 Token，要求重新登录
+        revokeUserSessions(session.username);
+        logDao.appendBestEffort(session.username, session.role, "CHANGE_PASSWORD", "USER", session.username, "修改个人登录密码并吊销旧会话");
     }
 }

@@ -1,6 +1,7 @@
 package com.library.dao;
 
 import com.library.config.DatabaseManager;
+import com.library.exception.AppException;
 
 import java.sql.Connection;
 import java.sql.Date;
@@ -73,8 +74,9 @@ public class BookDao {
         if (status != null && !status.isBlank()) {
             sql.append(" AND status = ?");
             params.add(status.trim());
-        } else if (readerOnlyAvailable) {
-            // 需求 3.3：损毁/丢失图书自动从普通读者可借检索结果中过滤
+        }
+        if (readerOnlyAvailable) {
+            // 无论是否显式传 status 参数，普通读者一律过滤损毁/丢失图书，防止 URL 参数绕过
             sql.append(" AND status NOT IN ('DAMAGED', 'LOST')");
         }
         sql.append(" ORDER BY book_no ASC");
@@ -112,14 +114,18 @@ public class BookDao {
     }
 
     public String generateNextBookNo(Connection conn) throws SQLException {
-        String sql = "SELECT MAX(book_no) FROM books WHERE book_no LIKE 'BK2026%'";
-        try (PreparedStatement ps = conn.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
-            int nextSeq = 1;
-            if (rs.next() && rs.getString(1) != null) {
-                String maxNo = rs.getString(1);
-                nextSeq = Integer.parseInt(maxNo.substring(6)) + 1;
+        String prefix = "BK" + LocalDate.now().getYear();
+        String sql = "SELECT MAX(book_no) FROM books WHERE book_no LIKE ? FOR UPDATE";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, prefix + "%");
+            try (ResultSet rs = ps.executeQuery()) {
+                int nextSeq = 1;
+                if (rs.next() && rs.getString(1) != null) {
+                    String maxNo = rs.getString(1);
+                    nextSeq = Integer.parseInt(maxNo.substring(prefix.length())) + 1;
+                }
+                return String.format("%s%04d", prefix, nextSeq);
             }
-            return String.format("BK2026%04d", nextSeq);
         }
     }
 
@@ -145,11 +151,13 @@ public class BookDao {
         }
     }
 
-    public void updateBook(String bookNo, String title, String author, String publisher, String publisherContact,
+    public void updateBook(Connection conn, String bookNo, String title, String author, String publisher, String publisherContact,
                            String category, String isbn, String shelfLocation, int totalCount, int availableCount) throws SQLException {
         String sql = "UPDATE books SET title=?, author=?, publisher=?, publisher_contact=?, category=?, "
-                + "isbn=?, shelf_location=?, total_count=?, available_count=? WHERE book_no=?";
-        try (Connection conn = db.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+                + "isbn=?, shelf_location=?, total_count=?, available_count=?, "
+                + "status = CASE WHEN status IN ('DAMAGED','LOST') THEN status WHEN ? <= 0 THEN 'BORROWED' ELSE 'AVAILABLE' END "
+                + "WHERE book_no=?";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, title);
             ps.setString(2, author);
             ps.setString(3, publisher);
@@ -159,7 +167,8 @@ public class BookDao {
             ps.setString(7, shelfLocation);
             ps.setInt(8, totalCount);
             ps.setInt(9, availableCount);
-            ps.setString(10, bookNo);
+            ps.setInt(10, availableCount);
+            ps.setString(11, bookNo);
             ps.executeUpdate();
         }
     }
@@ -189,7 +198,7 @@ public class BookDao {
             ps.setString(1, bookNo);
             int affected = ps.executeUpdate();
             if (affected == 0) {
-                throw new SQLException("图书当前无可借库存: " + bookNo);
+                throw AppException.conflict("该图书当前可借库存为 0，暂不可借");
             }
         }
     }

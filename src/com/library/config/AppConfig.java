@@ -8,7 +8,7 @@ import java.nio.file.Path;
 import java.util.Properties;
 
 /**
- * 系统配置加载器：读取 config.properties，并允许通过 JVM -D 参数覆盖。
+ * 系统配置加载器：优先级为 JVM -D 系统属性 > 环境变量 > config.properties > 默认值。
  */
 public final class AppConfig {
     private final Properties props = new Properties();
@@ -31,6 +31,11 @@ public final class AppConfig {
         String sysVal = System.getProperty(key);
         if (sysVal != null && !sysVal.isBlank()) {
             return sysVal.trim();
+        }
+        String envKey = "LIBRARY_" + key.toUpperCase().replace('.', '_');
+        String envVal = System.getenv(envKey);
+        if (envVal != null && !envVal.isBlank()) {
+            return envVal.trim();
         }
         String fileVal = props.getProperty(key);
         if (fileVal != null && !fileVal.isBlank()) {
@@ -74,7 +79,11 @@ public final class AppConfig {
     }
 
     public String getDbPassword() {
-        return get("db.password", "Library@2026");
+        String pwd = get("db.password", "");
+        if (pwd.isBlank()) {
+            throw new IllegalStateException("未配置数据库密码：请复制 config.properties.example 为 config.properties 并填写 db.password，或设置环境变量 LIBRARY_DB_PASSWORD");
+        }
+        return pwd;
     }
 
     public Path getWebRoot() {

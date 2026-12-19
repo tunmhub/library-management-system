@@ -45,7 +45,7 @@ public class BorrowRecordDao {
         }
     }
 
-    public Map<String, Object> findActiveByBookAndReader(Connection conn, String bookNo, String readerCardNo) throws SQLException {
+    public Map<String, Object> findActiveByBookAndReaderForUpdate(Connection conn, String bookNo, String readerCardNo) throws SQLException {
         StringBuilder sql = new StringBuilder(
                 "SELECT br.*, r.name AS reader_name, b.title AS book_title, b.author AS book_author "
                 + "FROM borrow_records br "
@@ -55,7 +55,7 @@ public class BorrowRecordDao {
         if (readerCardNo != null && !readerCardNo.isBlank()) {
             sql.append(" AND br.reader_card_no = ?");
         }
-        sql.append(" ORDER BY br.borrow_date ASC, br.id ASC LIMIT 1");
+        sql.append(" ORDER BY br.borrow_date ASC, br.id ASC LIMIT 1 FOR UPDATE");
 
         try (PreparedStatement ps = conn.prepareStatement(sql.toString())) {
             ps.setString(1, bookNo);
@@ -68,11 +68,53 @@ public class BorrowRecordDao {
         }
     }
 
+    public int countActiveByBook(Connection conn, String bookNo) throws SQLException {
+        String sql = "SELECT COUNT(*) FROM borrow_records WHERE book_no = ? AND status IN ('BORROWED', 'OVERDUE')";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, bookNo);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
+        }
+    }
+
+    public int countOverdueByReader(Connection conn, String readerCardNo) throws SQLException {
+        String sql = "SELECT COUNT(*) FROM borrow_records WHERE reader_card_no = ? "
+                + "AND status IN ('BORROWED', 'OVERDUE') AND due_date < CURDATE()";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, readerCardNo);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
+        }
+    }
+
+    public BigDecimal sumUnpaidOverdueByReader(Connection conn, String readerCardNo, BigDecimal fallbackRate) throws SQLException {
+        String sql = "SELECT COALESCE(SUM(ROUND(DATEDIFF(CURDATE(), due_date) * COALESCE(fine_rate, ?), 2)), 0.00) "
+                + "FROM borrow_records WHERE reader_card_no = ? AND status IN ('BORROWED', 'OVERDUE') AND due_date < CURDATE()";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setBigDecimal(1, fallbackRate);
+            ps.setString(2, readerCardNo);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getBigDecimal(1) : BigDecimal.ZERO;
+            }
+        }
+    }
+
     public Map<String, Object> findById(Connection conn, long id) throws SQLException {
+        return findByIdInternal(conn, id, false);
+    }
+
+    public Map<String, Object> findByIdForUpdate(Connection conn, long id) throws SQLException {
+        return findByIdInternal(conn, id, true);
+    }
+
+    private Map<String, Object> findByIdInternal(Connection conn, long id, boolean forUpdate) throws SQLException {
         String sql = "SELECT br.*, r.name AS reader_name, b.title AS book_title, b.author AS book_author "
                 + "FROM borrow_records br "
                 + "JOIN readers r ON br.reader_card_no = r.card_no "
-                + "JOIN books b ON br.book_no = b.book_no WHERE br.id = ?";
+                + "JOIN books b ON br.book_no = b.book_no WHERE br.id = ?"
+                + (forUpdate ? " FOR UPDATE" : "");
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setLong(1, id);
             try (ResultSet rs = ps.executeQuery()) {
@@ -81,10 +123,10 @@ public class BorrowRecordDao {
         }
     }
 
-    public void updateReturn(Connection conn, long recordId, LocalDate returnDate,
-                             int overdueDays, BigDecimal fineAmount, boolean finePaid, String remark) throws SQLException {
+    public int updateReturn(Connection conn, long recordId, LocalDate returnDate,
+                            int overdueDays, BigDecimal fineAmount, boolean finePaid, String remark) throws SQLException {
         String sql = "UPDATE borrow_records SET return_date = ?, overdue_days = ?, fine_amount = ?, "
-                + "fine_paid = ?, status = 'RETURNED', remark = ? WHERE id = ?";
+                + "fine_paid = ?, status = 'RETURNED', remark = ? WHERE id = ? AND status IN ('BORROWED', 'OVERDUE')";
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setDate(1, Date.valueOf(returnDate));
             ps.setInt(2, overdueDays);
@@ -92,37 +134,41 @@ public class BorrowRecordDao {
             ps.setInt(4, finePaid ? 1 : 0);
             ps.setString(5, remark == null ? "" : remark);
             ps.setLong(6, recordId);
-            ps.executeUpdate();
+            return ps.executeUpdate();
         }
     }
 
-    public void updateRenew(Connection conn, long recordId, LocalDate newDueDate, int newRenewCount) throws SQLException {
-        String sql = "UPDATE borrow_records SET due_date = ?, renew_count = ?, remark = '已办理续借(+30天)' WHERE id = ?";
+    public int updateRenew(Connection conn, long recordId, LocalDate newDueDate, int newRenewCount, int extendDays) throws SQLException {
+        String sql = "UPDATE borrow_records SET due_date = ?, renew_count = ?, remark = ? "
+                + "WHERE id = ? AND status = 'BORROWED'";
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setDate(1, Date.valueOf(newDueDate));
             ps.setInt(2, newRenewCount);
-            ps.setLong(3, recordId);
-            ps.executeUpdate();
+            ps.setString(3, "已办理续借(+" + extendDays + "天)");
+            ps.setLong(4, recordId);
+            return ps.executeUpdate();
         }
     }
 
     public void markReaderFinesPaid(Connection conn, String readerCardNo) throws SQLException {
-        String sql = "UPDATE borrow_records SET fine_paid = 1 WHERE reader_card_no = ? AND fine_paid = 0";
+        // 仅结清已归还记录的历史滞纳金，避免把尚未归还的逾期记录误标为已付
+        String sql = "UPDATE borrow_records SET fine_paid = 1 WHERE reader_card_no = ? AND status = 'RETURNED' AND fine_paid = 0";
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, readerCardNo);
             ps.executeUpdate();
         }
     }
 
-    public int syncOverdueRecords(BigDecimal dailyFineRate) throws SQLException {
+    public int syncOverdueRecords(BigDecimal fallbackFineRate) throws SQLException {
+        // 使用每条借阅记录自身记录的历史 fine_rate，与还书核算费率保持一致
         String sql = "UPDATE borrow_records "
                 + "SET status = 'OVERDUE', "
                 + "overdue_days = DATEDIFF(CURDATE(), due_date), "
-                + "fine_amount = ROUND(DATEDIFF(CURDATE(), due_date) * ?, 2), "
+                + "fine_amount = ROUND(DATEDIFF(CURDATE(), due_date) * COALESCE(fine_rate, ?), 2), "
                 + "fine_paid = 0 "
                 + "WHERE status IN ('BORROWED', 'OVERDUE') AND due_date < CURDATE()";
         try (Connection conn = db.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setBigDecimal(1, dailyFineRate);
+            ps.setBigDecimal(1, fallbackFineRate);
             return ps.executeUpdate();
         }
     }

@@ -75,18 +75,22 @@ public class ReaderDao {
     }
 
     /**
-     * 自动生成 8 位唯一借书卡号（格式 R + 年份后两位/四位序列，例如 R2026007）。
+     * 自动生成 8 位唯一借书卡号（格式 R + 当前4位年份 + 3位序列，例如 R2026007）。
      */
     public String generateNextCardNo(Connection conn) throws SQLException {
-        String sql = "SELECT MAX(card_no) FROM readers WHERE card_no LIKE 'R2026%'";
-        try (PreparedStatement ps = conn.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
-            int nextSeq = 1;
-            if (rs.next() && rs.getString(1) != null) {
-                String maxCard = rs.getString(1);
-                String numPart = maxCard.substring(5);
-                nextSeq = Integer.parseInt(numPart) + 1;
+        String prefix = "R" + LocalDate.now().getYear();
+        String sql = "SELECT MAX(card_no) FROM readers WHERE card_no LIKE ? FOR UPDATE";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, prefix + "%");
+            try (ResultSet rs = ps.executeQuery()) {
+                int nextSeq = 1;
+                if (rs.next() && rs.getString(1) != null) {
+                    String maxCard = rs.getString(1);
+                    String numPart = maxCard.substring(prefix.length());
+                    nextSeq = Integer.parseInt(numPart) + 1;
+                }
+                return String.format("%s%03d", prefix, nextSeq);
             }
-            return String.format("R2026%03d", nextSeq);
         }
     }
 

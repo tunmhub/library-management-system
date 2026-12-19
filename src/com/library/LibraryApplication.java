@@ -40,8 +40,8 @@ public class LibraryApplication {
 
         AuthService authService = new AuthService(userDao, logDao);
         LibraryService libraryService = new LibraryService(
-                config, db, bookDao, readerDao, borrowDao, userDao, logDao, settingsDao);
-        AlertScheduler scheduler = new AlertScheduler(borrowDao, settingsDao);
+                config, db, bookDao, readerDao, borrowDao, userDao, logDao, settingsDao, authService);
+        AlertScheduler scheduler = new AlertScheduler(borrowDao, settingsDao, authService);
         scheduler.start(config.getAlertIntervalSeconds());
 
         InetSocketAddress addr = new InetSocketAddress(config.getServerHost(), config.getServerPort());
@@ -57,6 +57,7 @@ public class LibraryApplication {
             scheduler.stop();
             server.stop(1);
             pool.shutdownNow();
+            db.shutdown();
         }));
 
         server.start();

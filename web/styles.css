@@ -207,6 +207,9 @@ input:focus, select:focus, textarea:focus {
   cursor: pointer; font-family: inherit; transition: all .15s;
 }
 .btn-block { width: 100%; }
+.btn-flex { flex: 1; }
+.login-actions { display: flex; gap: 10px; align-items: center; }
+.btn:disabled { opacity: 0.6; cursor: not-allowed; }
 .btn-sm { padding: 6px 10px; font-size: 12.5px; }
 .btn-xs { padding: 4px 8px; font-size: 12px; border-radius: 6px; }
 .btn-primary { background: var(--primary); color: #fff; }
@@ -240,6 +243,8 @@ th, td { padding: 10px 12px; border-bottom: 1px solid #eef2f6; text-align: left;
 th { background: #f8fafc; color: #475569; font-weight: 600; white-space: nowrap; }
 tr:hover td { background: #f8fafc; }
 .mono { font-family: Consolas, "Courier New", monospace; font-size: 12.5px; }
+.nowrap { white-space: nowrap; }
+.perm-cell { max-width: 300px; word-break: break-word; overflow-wrap: anywhere; white-space: normal; font-size: 12px; }
 
 /* 排行条与预警项 */
 .bar-list { display: grid; gap: 10px; }
@@ -287,4 +292,5 @@ tr:hover td { background: #f8fafc; }
 @media (max-width: 1080px) {
   .kpi-grid, .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grid-2, .filter-grid, .login-card { grid-template-columns: 1fr; }
+  .login-hero, .login-panel { padding: 28px 24px; }
 }

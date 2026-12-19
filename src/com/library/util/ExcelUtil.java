@@ -123,14 +123,22 @@ public final class ExcelUtil {
         return baos.toByteArray();
     }
 
+    private static final int MAX_ZIP_ENTRIES = 100;
+    private static final int MAX_XML_ENTRY_BYTES = 10 * 1024 * 1024; // 单 XML 条目上限 10MB（防 ZIP 炸弹）
+    private static final String NUMERIC_PATTERN = "^-?(0|[1-9]\\d{0,9})(\\.\\d{1,4})?$";
+
     private static void appendXlsxRow(StringBuilder sb, int rowNum, List<String> cols, boolean isHeader) {
         sb.append("<row r=\"").append(rowNum).append("\">");
         for (int c = 0; c < cols.size(); c++) {
             String colRef = toColLetter(c) + rowNum;
             String val = cols.get(c) == null ? "" : cols.get(c);
-            sb.append("<c r=\"").append(colRef).append("\" t=\"inlineStr\"");
-            if (isHeader) sb.append(" s=\"1\"");
-            sb.append("><is><t>").append(escapeXml(val)).append("</t></is></c>");
+            if (!isHeader && val.matches(NUMERIC_PATTERN)) {
+                sb.append("<c r=\"").append(colRef).append("\" t=\"n\"><v>").append(val).append("</v></c>");
+            } else {
+                sb.append("<c r=\"").append(colRef).append("\" t=\"inlineStr\"");
+                if (isHeader) sb.append(" s=\"1\"");
+                sb.append("><is><t>").append(escapeXml(val)).append("</t></is></c>");
+            }
         }
         sb.append("</row>");
     }
@@ -207,12 +215,16 @@ public final class ExcelUtil {
         byte[] sheetXml = null;
         try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(data))) {
             ZipEntry entry;
+            int entryCount = 0;
             while ((entry = zis.getNextEntry()) != null) {
+                if (++entryCount > MAX_ZIP_ENTRIES) {
+                    throw new IllegalArgumentException("压缩包条目过多，拒绝解析");
+                }
                 String name = entry.getName();
                 if ("xl/sharedStrings.xml".equals(name)) {
-                    sharedStringsXml = zis.readAllBytes();
+                    sharedStringsXml = readEntryLimited(zis, MAX_XML_ENTRY_BYTES);
                 } else if ("xl/worksheets/sheet1.xml".equals(name)) {
-                    sheetXml = zis.readAllBytes();
+                    sheetXml = readEntryLimited(zis, MAX_XML_ENTRY_BYTES);
                 }
             }
         }
@@ -268,6 +280,21 @@ public final class ExcelUtil {
             }
         }
         return rows;
+    }
+
+    private static byte[] readEntryLimited(ZipInputStream zis, int maxBytes) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(4096);
+        byte[] buf = new byte[8192];
+        int total = 0;
+        int n;
+        while ((n = zis.read(buf)) != -1) {
+            total += n;
+            if (total > maxBytes) {
+                throw new IllegalArgumentException("Excel 解压内容超过上限 (" + (maxBytes / (1024 * 1024)) + "MB)");
+            }
+            out.write(buf, 0, n);
+        }
+        return out.toByteArray();
     }
 
     private static void putEntry(ZipOutputStream zos, String name, String content) throws IOException {

@@ -246,8 +246,15 @@ public final class JsonUtil {
                         case 'r' -> sb.append('\r');
                         case 't' -> sb.append('\t');
                         case 'u' -> {
+                            if (pos + 4 > src.length()) {
+                                throw new IllegalArgumentException("不完整的 \\uXXXX Unicode 转义，位置: " + pos);
+                            }
                             String hex = src.substring(pos, pos + 4);
-                            sb.append((char) Integer.parseInt(hex, 16));
+                            try {
+                                sb.append((char) Integer.parseInt(hex, 16));
+                            } catch (NumberFormatException nfe) {
+                                throw new IllegalArgumentException("非法的 \\uXXXX Unicode 转义: " + hex);
+                            }
                             pos += 4;
                         }
                         default -> throw new IllegalArgumentException("未知转义字符: \\" + esc);

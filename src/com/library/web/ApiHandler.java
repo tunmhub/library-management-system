@@ -11,20 +11,32 @@ import com.library.util.JsonUtil;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.management.ManagementFactory;
 import java.math.BigDecimal;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
  * RESTful API 统一路由与权限拦截处理器。
+ * - 仅允许 Authorization: Bearer Token 鉴权（彻底禁用 URL ?token=，避免泄露到浏览器历史）；
+ * - CORS 仅放行本机 Origin（127.0.0.1 / localhost）；
+ * - 请求体限制大小（JSON 1MB、导入文件 5MB），超限返回 413；
+ * - 500 内部错误脱敏返回，服务端打印堆栈；
+ * - /api/admin/runtime 强制要求 ALL 超级管理员权限并对敏感 JVM 参数脱敏。
  */
 public class ApiHandler implements HttpHandler {
+    private static final int MAX_JSON_BYTES = 1 * 1024 * 1024;
+    private static final int MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+
     private final AppConfig config;
     private final DatabaseManager db;
     private final AuthService authService;
@@ -51,24 +63,24 @@ public class ApiHandler implements HttpHandler {
         }
 
         String path = exchange.getRequestURI().getPath();
-        Map<String, String> query = parseQuery(exchange.getRequestURI().getRawQuery());
-
         try {
+            Map<String, String> query = parseQuery(exchange.getRequestURI().getRawQuery());
             route(exchange, method, path, query);
         } catch (AppException ex) {
             sendJson(exchange, ex.getStatusCode(), Map.of("ok", false, "message", ex.getMessage()));
         } catch (IllegalArgumentException ex) {
-            sendJson(exchange, 400, Map.of("ok", false, "message", ex.getMessage()));
+            sendJson(exchange, 400, Map.of("ok", false, "message", "请求参数格式错误：" + ex.getMessage()));
         } catch (Exception ex) {
-            ex.printStackTrace();
-            sendJson(exchange, 500, Map.of("ok", false, "message", "系统内部错误：" + ex.getMessage()));
+            ex.printStackTrace(System.err);
+            sendJson(exchange, 500, Map.of("ok", false, "message", "系统内部错误，请稍后重试或联系管理员"));
         }
     }
 
     private void route(HttpExchange exchange, String method, String path, Map<String, String> query) throws Exception {
         // ---------- 公开接口 ----------
         if ("GET".equals(method) && "/api/health".equals(path)) {
-            sendOk(exchange, Map.of("status", "UP", "mysqlVersion", db.checkHealth()));
+            db.checkHealth();
+            sendOk(exchange, Map.of("status", "UP"));
             return;
         }
         if ("POST".equals(method) && "/api/auth/login".equals(path)) {
@@ -77,8 +89,8 @@ public class ApiHandler implements HttpHandler {
             return;
         }
 
-        // ---------- 需登录鉴权接口 ----------
-        String token = extractToken(exchange, query);
+        // ---------- 需登录鉴权接口（仅支持 Authorization: Bearer Header） ----------
+        String token = extractBearerToken(exchange);
         SessionUser session = authService.authenticate(token);
 
         if ("POST".equals(method) && "/api/auth/logout".equals(path)) {
@@ -96,7 +108,7 @@ public class ApiHandler implements HttpHandler {
                     JsonUtil.str(body, "oldPassword"),
                     JsonUtil.str(body, "newPassword"),
                     JsonUtil.str(body, "confirmPassword"));
-            sendOk(exchange, Map.of("message", "密码修改成功"));
+            sendOk(exchange, Map.of("message", "密码修改成功，请使用新密码重新登录"));
             return;
         }
 
@@ -138,7 +150,7 @@ public class ApiHandler implements HttpHandler {
             return;
         }
         if ("PUT".equals(method) && path.startsWith("/api/books/") && !path.endsWith("/status")) {
-            String bookNo = path.substring("/api/books/".length());
+            String bookNo = decodeSegment(path.substring("/api/books/".length()));
             Map<String, Object> body = readJsonBody(exchange);
             sendOk(exchange, libraryService.updateBook(
                     session, bookNo,
@@ -155,7 +167,7 @@ public class ApiHandler implements HttpHandler {
             return;
         }
         if ("POST".equals(method) && path.startsWith("/api/books/") && path.endsWith("/status")) {
-            String bookNo = path.substring("/api/books/".length(), path.length() - "/status".length());
+            String bookNo = decodeSegment(path.substring("/api/books/".length(), path.length() - "/status".length()));
             Map<String, Object> body = readJsonBody(exchange);
             sendOk(exchange, libraryService.updateBookStatus(
                     session, bookNo, JsonUtil.str(body, "status"), JsonUtil.str(body, "remark")));
@@ -178,19 +190,32 @@ public class ApiHandler implements HttpHandler {
             ));
             return;
         }
+        if ("PUT".equals(method) && path.startsWith("/api/readers/")
+                && !path.endsWith("/status") && !path.endsWith("/pay-fine")) {
+            String cardNo = decodeSegment(path.substring("/api/readers/".length()));
+            Map<String, Object> body = readJsonBody(exchange);
+            sendOk(exchange, libraryService.updateReader(
+                    session, cardNo,
+                    JsonUtil.str(body, "name"),
+                    JsonUtil.str(body, "phone"),
+                    JsonUtil.str(body, "idNumber"),
+                    JsonUtil.str(body, "department")
+            ));
+            return;
+        }
         if ("POST".equals(method) && "/api/readers/import".equals(path)) {
-            byte[] fileBytes = exchange.getRequestBody().readAllBytes();
+            byte[] fileBytes = readBodyLimited(exchange.getRequestBody(), MAX_UPLOAD_BYTES);
             sendOk(exchange, libraryService.importReaders(session, fileBytes));
             return;
         }
         if ("POST".equals(method) && path.startsWith("/api/readers/") && path.endsWith("/status")) {
-            String cardNo = path.substring("/api/readers/".length(), path.length() - "/status".length());
+            String cardNo = decodeSegment(path.substring("/api/readers/".length(), path.length() - "/status".length()));
             Map<String, Object> body = readJsonBody(exchange);
             sendOk(exchange, libraryService.updateReaderStatus(session, cardNo, JsonUtil.str(body, "status")));
             return;
         }
         if ("POST".equals(method) && path.startsWith("/api/readers/") && path.endsWith("/pay-fine")) {
-            String cardNo = path.substring("/api/readers/".length(), path.length() - "/pay-fine".length());
+            String cardNo = decodeSegment(path.substring("/api/readers/".length(), path.length() - "/pay-fine".length()));
             sendOk(exchange, libraryService.payReaderFine(session, cardNo));
             return;
         }
@@ -270,13 +295,13 @@ public class ApiHandler implements HttpHandler {
             return;
         }
 
-        // ---------- 系统管理：权限、日志、备份恢复、JVM 运行环境 ----------
+        // ---------- 系统管理：权限、日志、哈希链校验、备份恢复、JVM 监控（仅 ALL 超级管理员） ----------
         if ("GET".equals(method) && "/api/admin/users".equals(path)) {
             sendOk(exchange, libraryService.listUsers(session));
             return;
         }
         if ("PUT".equals(method) && path.startsWith("/api/admin/users/")) {
-            String username = path.substring("/api/admin/users/".length());
+            String username = decodeSegment(path.substring("/api/admin/users/".length()));
             Map<String, Object> body = readJsonBody(exchange);
             libraryService.updateUserPermission(
                     session, username,
@@ -284,12 +309,16 @@ public class ApiHandler implements HttpHandler {
                     JsonUtil.str(body, "permissions"),
                     JsonUtil.str(body, "status")
             );
-            sendOk(exchange, Map.of("message", "账号权限已更新"));
+            sendOk(exchange, Map.of("message", "账号权限已更新，该用户旧会话已立即失效"));
             return;
         }
         if ("GET".equals(method) && "/api/admin/logs".equals(path)) {
             Integer limit = parseNullableInt(query.get("limit"));
             sendOk(exchange, libraryService.listLogs(session, limit == null ? 60 : limit));
+            return;
+        }
+        if ("GET".equals(method) && "/api/admin/logs/verify".equals(path)) {
+            sendOk(exchange, libraryService.verifyAuditLogs(session));
             return;
         }
         if ("GET".equals(method) && "/api/admin/backups".equals(path)) {
@@ -307,18 +336,23 @@ public class ApiHandler implements HttpHandler {
             return;
         }
         if ("GET".equals(method) && "/api/admin/runtime".equals(path)) {
+            if (!session.isSuperAdmin()) {
+                throw AppException.forbidden("权限不足：仅拥有 ALL 权限的系统管理员可查看运行环境");
+            }
             Runtime rt = Runtime.getRuntime();
             Map<String, Object> info = new LinkedHashMap<>();
             info.put("javaVersion", System.getProperty("java.version"));
             info.put("javaVendor", System.getProperty("java.vendor"));
             info.put("osName", System.getProperty("os.name") + " " + System.getProperty("os.version"));
             info.put("osArch", System.getProperty("os.arch"));
-            info.put("jvmArgs", ManagementFactory.getRuntimeMXBean().getInputArguments());
+            info.put("jvmArgs", sanitizeJvmArgs(ManagementFactory.getRuntimeMXBean().getInputArguments()));
             info.put("heapUsedMB", (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024));
             info.put("heapTotalMB", rt.totalMemory() / (1024 * 1024));
             info.put("heapMaxMB", rt.maxMemory() / (1024 * 1024));
             info.put("serverPort", config.getServerPort());
             info.put("workerThreads", config.getServerThreads());
+            info.put("poolMaxSize", db.getMaxPoolSize());
+            info.put("poolIdleCount", db.getIdleCount());
             info.put("mysqlVersion", db.checkHealth());
             info.put("lastAlertScan", scheduler.getLastScanTime());
             sendOk(exchange, info);
@@ -328,23 +362,63 @@ public class ApiHandler implements HttpHandler {
         sendJson(exchange, 404, Map.of("ok", false, "message", "未找到接口: " + method + " " + path));
     }
 
+    private List<String> sanitizeJvmArgs(List<String> rawArgs) {
+        List<String> safe = new ArrayList<>();
+        for (String arg : rawArgs) {
+            String lower = arg.toLowerCase();
+            if (lower.startsWith("-ddb.password=")) {
+                safe.add("-Ddb.password=***");
+            } else if (lower.startsWith("-ddb.url=")) {
+                int q = arg.indexOf('?');
+                safe.add(q > 0 ? arg.substring(0, q) + "?..." : arg);
+            } else {
+                safe.add(arg);
+            }
+        }
+        return safe;
+    }
+
     private void addCorsHeaders(HttpExchange exchange) {
-        exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
+        String origin = exchange.getRequestHeaders().getFirst("Origin");
+        if (origin != null && (origin.startsWith("http://127.0.0.1") || origin.startsWith("http://localhost"))) {
+            exchange.getResponseHeaders().set("Access-Control-Allow-Origin", origin);
+            exchange.getResponseHeaders().set("Vary", "Origin");
+        }
         exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
         exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type, Authorization");
     }
 
-    private String extractToken(HttpExchange exchange, Map<String, String> query) {
+    private String extractBearerToken(HttpExchange exchange) {
         String auth = exchange.getRequestHeaders().getFirst("Authorization");
         if (auth != null && auth.startsWith("Bearer ")) {
             return auth.substring(7).trim();
         }
-        return query.get("token");
+        return null;
     }
 
     private Map<String, Object> readJsonBody(HttpExchange exchange) throws IOException {
-        String raw = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        byte[] bytes = readBodyLimited(exchange.getRequestBody(), MAX_JSON_BYTES);
+        String raw = new String(bytes, StandardCharsets.UTF_8);
         return JsonUtil.parseObject(raw);
+    }
+
+    private byte[] readBodyLimited(InputStream is, int maxBytes) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(1024);
+        byte[] buf = new byte[8192];
+        int total = 0;
+        int n;
+        while ((n = is.read(buf)) != -1) {
+            total += n;
+            if (total > maxBytes) {
+                throw new AppException(413, "请求体过大，最大允许 " + (maxBytes / (1024 * 1024)) + " MB");
+            }
+            out.write(buf, 0, n);
+        }
+        return out.toByteArray();
+    }
+
+    private String decodeSegment(String s) {
+        return URLDecoder.decode(s, StandardCharsets.UTF_8);
     }
 
     private Map<String, String> parseQuery(String rawQuery) {

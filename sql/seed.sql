@@ -66,6 +66,6 @@ INSERT INTO borrow_records (reader_card_no, book_no, borrow_date, due_date, retu
 ('R2026006', 'BK20260008', DATE_SUB(CURDATE(), INTERVAL 45 DAY), DATE_SUB(CURDATE(), INTERVAL 15 DAY), DATE_SUB(CURDATE(), INTERVAL 20 DAY), 1, 0, 0.10, 0.00, 1, 'RETURNED', 'admin', '已续借并按期归还'),
 ('R2026001', 'BK20260003', DATE_SUB(CURDATE(), INTERVAL 50 DAY), DATE_SUB(CURDATE(), INTERVAL 20 DAY), DATE_SUB(CURDATE(), INTERVAL 25 DAY), 0, 0, 0.10, 0.00, 1, 'RETURNED', 'admin', '按期归还');
 
--- 6. 初始加密操作日志
+-- 6. 初始加密操作日志（与 OperationLogDao.append 拼接格式 100% 一致）
 INSERT INTO operation_logs (operator, role, action, target_type, target_id, detail, integrity_hash) VALUES
-('admin', 'ADMIN', 'SYSTEM_INIT', 'SYSTEM', 'library_db', '初始化图书借阅管理系统数据库与预置演示数据', SHA2('GENESIS|admin|SYSTEM_INIT|library_db', 256));
+('admin', 'ADMIN', 'SYSTEM_INIT', 'SYSTEM', 'library_db', '初始化图书借阅管理系统数据库与预置演示数据', SHA2('GENESIS|admin|ADMIN|SYSTEM_INIT|SYSTEM|library_db|初始化图书借阅管理系统数据库与预置演示数据', 256));

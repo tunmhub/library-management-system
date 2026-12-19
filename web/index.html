@@ -28,15 +28,15 @@
         <form id="login-form" class="stack-form">
           <div class="field">
             <label for="login-username">用户编号 / 读者卡号</label>
-            <input id="login-username" type="text" maxlength="20" placeholder="例如 admin 或 R2026001" required />
+            <input id="login-username" type="text" maxlength="20" autocomplete="username" placeholder="例如 admin 或 R2026001" required />
           </div>
           <div class="field">
             <label for="login-password">登录密码</label>
-            <input id="login-password" type="password" maxlength="20" placeholder="请输入密码" required />
+            <input id="login-password" type="password" maxlength="20" autocomplete="current-password" placeholder="请输入密码" required />
           </div>
           <div id="login-error" class="inline-error hidden"></div>
-          <div class="row-actions">
-            <button type="submit" class="btn btn-primary btn-block">立即登录</button>
+          <div class="login-actions">
+            <button type="submit" class="btn btn-primary btn-flex">立即登录</button>
             <button type="button" id="btn-login-clear" class="btn btn-ghost">清空</button>
           </div>
         </form>
@@ -69,7 +69,7 @@
         <button class="nav-item admin-only" data-tab="readers">👤 读者与借书卡</button>
         <button class="nav-item" data-tab="borrows">🔄 借阅与核销</button>
         <button class="nav-item" data-tab="alerts">🔔 预警与提醒</button>
-        <button class="nav-item admin-only" data-tab="admin">⚙️ 系统与安全管理</button>
+        <button class="nav-item super-admin-only" data-tab="admin">⚙️ 系统与安全管理</button>
       </nav>
 
       <div class="sidebar-footer">
@@ -123,7 +123,7 @@
                   </div>
                   <div class="field">
                     <label>借阅天数</label>
-                    <input name="borrowDays" type="number" value="30" min="1" max="90" />
+                    <input id="quick-borrow-days" name="borrowDays" type="number" value="30" min="1" max="365" />
                   </div>
                   <div class="field align-end">
                     <button type="submit" class="btn btn-primary btn-block">确认借书</button>
@@ -142,8 +142,8 @@
                     <input name="bookNo" placeholder="如 BK20260011" required />
                   </div>
                   <div class="field">
-                    <label>读者卡号（可选）</label>
-                    <input name="readerCardNo" placeholder="留空自动匹配最早在借" />
+                    <label>读者卡号（多人同借必填）</label>
+                    <input name="readerCardNo" placeholder="仅1人在借时可留空" />
                   </div>
                   <div class="field checkbox-field">
                     <label><input type="checkbox" name="payImmediately" checked /> 滞纳金当场缴清</label>
@@ -287,7 +287,7 @@
 
         <!-- 5. 预警与提醒中心 -->
         <section id="tab-alerts" class="tab-panel hidden">
-          <div class="card admin-only mb-20">
+          <div class="card super-admin-only mb-20">
             <div class="card-head">
               <h3>🎚️ 报警点与业务规则配置</h3>
               <span class="muted" id="alert-last-scan">后台定时扫描线程运行中</span>
@@ -295,23 +295,27 @@
             <form id="settings-form" class="filter-grid">
               <div class="field">
                 <label>还书到期提前提醒(天)</label>
-                <input name="due_soon_days" type="number" min="1" max="30" />
+                <input name="due_soon_days" type="number" min="1" max="60" />
               </div>
               <div class="field">
                 <label>图书库存报警阈值(册)</label>
-                <input name="low_stock_threshold" type="number" min="1" max="50" />
+                <input name="low_stock_threshold" type="number" min="1" max="100" />
               </div>
               <div class="field">
                 <label>超期未还提醒阈值(天)</label>
-                <input name="overdue_alert_days" type="number" min="1" max="60" />
+                <input name="overdue_alert_days" type="number" min="1" max="90" />
               </div>
               <div class="field">
                 <label>单日滞纳金费率(元/天)</label>
-                <input name="daily_fine_rate" type="number" step="0.05" min="0.05" />
+                <input name="daily_fine_rate" type="number" step="0.01" min="0.01" max="10" />
               </div>
               <div class="field">
                 <label>默认借阅天数(天)</label>
-                <input name="default_borrow_days" type="number" min="7" max="90" />
+                <input name="default_borrow_days" type="number" min="1" max="180" />
+              </div>
+              <div class="field">
+                <label>最大续借次数(次)</label>
+                <input name="max_renew_times" type="number" min="0" max="5" />
               </div>
               <div class="field align-end">
                 <button type="submit" class="btn btn-primary">保存配置</button>
@@ -363,7 +367,10 @@
           <div class="card mt-20">
             <div class="card-head">
               <h3>🛡️ 管理员操作日志（SHA-256 哈希链加密留痕）</h3>
-              <span class="tag tag-green">防篡改链式摘要</span>
+              <div class="row-actions">
+                <span class="tag tag-gray" id="log-verify-badge">未校验</span>
+                <button id="btn-verify-logs" class="btn btn-sm btn-ghost">🔍 校验哈希链完整性</button>
+              </div>
             </div>
             <div id="logs-table-wrap" class="table-wrap"></div>
           </div>

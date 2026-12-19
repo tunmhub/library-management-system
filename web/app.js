@@ -3,8 +3,33 @@
     token: localStorage.getItem('lib_token') || '',
     user: null,
     activeTab: 'dashboard',
-    dashboard: null
+    dashboard: null,
+    settings: {
+      default_borrow_days: 30,
+      max_renew_times: 1,
+      daily_fine_rate: '0.10'
+    }
   };
+
+  function hasPerm(perm) {
+    if (!state.user) return false;
+    const set = String(state.user.permissions || '').split(',').map((s) => s.trim().toUpperCase());
+    return set.includes('ALL') || set.includes(perm.toUpperCase());
+  }
+
+  function isSuperAdmin() {
+    return state.user && state.user.role === 'ADMIN' && hasPerm('ALL');
+  }
+
+  async function withLock(btn, fn) {
+    if (btn && btn.disabled) return;
+    if (btn) btn.disabled = true;
+    try {
+      return await fn();
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
 
   const $ = (sel) => document.querySelector(sel);
   const $$ = (sel) => Array.from(document.querySelectorAll(sel));
@@ -81,15 +106,17 @@
 
   function showApp() {
     const isAdmin = state.user.role === 'ADMIN';
+    const superAdmin = isSuperAdmin();
     $('#login-view').classList.add('hidden');
     $('#app-view').classList.remove('hidden');
     $('#current-user-name').textContent = state.user.displayName;
     $('#current-user-id').textContent = state.user.username;
     $('#user-avatar').textContent = state.user.displayName.slice(0, 1);
-    $('#sidebar-role-badge').textContent = isAdmin ? '系统管理员端' : '普通读者端';
-    $('#topbar-role-pill').textContent = isAdmin ? '管理员权限 · MySQL 8.0 在线' : `读者卡号：${state.user.readerCardNo}`;
+    $('#sidebar-role-badge').textContent = superAdmin ? '系统管理员端' : (isAdmin ? '馆藏管理员端' : '普通读者端');
+    $('#topbar-role-pill').textContent = isAdmin ? `${superAdmin ? '全部权限 (ALL)' : '受限馆员权限'} · MySQL 8.0` : `读者卡号：${state.user.readerCardNo}`;
 
     $$('.admin-only').forEach((el) => el.classList.toggle('hidden', !isAdmin));
+    $$('.super-admin-only').forEach((el) => el.classList.toggle('hidden', !superAdmin));
     switchTab('dashboard');
   }
 
@@ -149,6 +176,16 @@
   async function loadDashboard() {
     const data = await api('/api/dashboard');
     state.dashboard = data;
+    if (data.settings) {
+      state.settings = {
+        ...state.settings,
+        ...data.settings,
+        default_borrow_days: Number(data.settings.default_borrow_days || 30),
+        max_renew_times: Number(data.settings.max_renew_times ?? 1)
+      };
+      const daysInput = $('#quick-borrow-days');
+      if (daysInput) daysInput.value = state.settings.default_borrow_days;
+    }
     const isAdmin = state.user.role === 'ADMIN';
     $('#admin-dashboard-block').classList.toggle('hidden', !isAdmin);
     $('#reader-dashboard-block').classList.toggle('hidden', isAdmin);
@@ -291,16 +328,19 @@
         <tbody>
           ${readers.map((r) => `
             <tr>
-              <td class="mono"><strong>${esc(r.cardNo)}</strong></td>
-              <td>${esc(r.name)}</td>
-              <td class="mono">${esc(r.phone)}</td>
-              <td>${esc(r.department)}</td>
-              <td class="mono">${esc(r.registerDate)}</td>
-              <td class="mono">${r.totalBorrowCount}</td>
-              <td class="mono" style="color:${Number(r.unpaidFine) > 0 ? '#dc2626' : '#059669'}">¥${Number(r.unpaidFine).toFixed(2)}</td>
-              <td>${statusTag(r.status)}</td>
-              <td>
+              <td class="mono nowrap"><strong>${esc(r.cardNo)}</strong></td>
+              <td class="nowrap">${esc(r.name)}</td>
+              <td class="mono nowrap">${esc(r.phone)}</td>
+              <td class="nowrap">${esc(r.department)}</td>
+              <td class="mono nowrap">${esc(r.registerDate)}</td>
+              <td class="mono nowrap">${r.totalBorrowCount}</td>
+              <td class="mono nowrap" style="color:${Number(r.unpaidFine) > 0 ? '#dc2626' : '#059669'}">¥${Number(r.unpaidFine).toFixed(2)}</td>
+              <td class="nowrap">${statusTag(r.status)}</td>
+              <td class="nowrap">
                 <div class="row-actions">
+                  <button class="btn btn-xs btn-ghost" data-reader-edit="${esc(r.cardNo)}"
+                    data-name="${esc(r.name)}" data-phone="${esc(r.phone)}"
+                    data-idno="${esc(r.idNumber || '')}" data-dept="${esc(r.department || '')}">编辑</button>
                   ${r.status === 'NORMAL'
                     ? `<button class="btn btn-xs btn-danger" data-reader-toggle="${esc(r.cardNo)}" data-next="FROZEN">挂失冻结</button>`
                     : `<button class="btn btn-xs btn-success" data-reader-toggle="${esc(r.cardNo)}" data-next="NORMAL">补卡解冻</button>`}
@@ -321,6 +361,9 @@
   function renderBorrowTable(list) {
     if (!list.length) return '<p class="muted">暂无借阅记录。</p>';
     const isAdmin = state.user.role === 'ADMIN';
+    const canRenew = isAdmin ? hasPerm('BORROW_MANAGE') : hasPerm('RENEW_SELF');
+    const maxRenew = Number(state.settings.max_renew_times ?? 1);
+    const extendDays = Number(state.settings.default_borrow_days || 30);
     return `
       <table>
         <thead>
@@ -332,20 +375,20 @@
         <tbody>
           ${list.map((r) => `
             <tr>
-              <td class="mono">#${r.id}</td>
-              <td><strong>${esc(r.readerName)}</strong><div class="muted mono">${esc(r.readerCardNo)}</div></td>
+              <td class="mono nowrap">#${r.id}</td>
+              <td class="nowrap"><strong>${esc(r.readerName)}</strong><div class="muted mono">${esc(r.readerCardNo)}</div></td>
               <td><strong>${esc(r.bookTitle)}</strong><div class="muted mono">${esc(r.bookNo)}</div></td>
-              <td class="mono">${esc(r.borrowDate)}</td>
-              <td class="mono">${esc(r.dueDate)}</td>
-              <td class="mono">${esc(r.returnDate || '-')}</td>
-              <td class="mono">${r.renewCount} / 1</td>
-              <td class="mono">${r.overdueDays}天 / ¥${Number(r.fineAmount || 0).toFixed(2)}</td>
-              <td>${statusTag(r.status)}</td>
-              <td>
+              <td class="mono nowrap">${esc(r.borrowDate)}</td>
+              <td class="mono nowrap">${esc(r.dueDate)}</td>
+              <td class="mono nowrap">${esc(r.returnDate || '-')}</td>
+              <td class="mono nowrap">${r.renewCount} / ${maxRenew}</td>
+              <td class="mono nowrap">${r.overdueDays}天 / ¥${Number(r.fineAmount || 0).toFixed(2)}</td>
+              <td class="nowrap">${statusTag(r.status)}</td>
+              <td class="nowrap">
                 <div class="row-actions">
-                  ${r.status === 'BORROWED' && r.renewCount < 1
-                    ? `<button class="btn btn-xs btn-primary" data-renew-id="${r.id}">续借+30天</button>` : ''}
-                  ${isAdmin && (r.status === 'BORROWED' || r.status === 'OVERDUE')
+                  ${canRenew && r.status === 'BORROWED' && r.renewCount < maxRenew
+                    ? `<button class="btn btn-xs btn-primary" data-renew-id="${r.id}">续借+${extendDays}天</button>` : ''}
+                  ${isAdmin && hasPerm('BORROW_MANAGE') && (r.status === 'BORROWED' || r.status === 'OVERDUE')
                     ? `<button class="btn btn-xs btn-success" data-quick-return-book="${esc(r.bookNo)}" data-quick-return-card="${esc(r.readerCardNo)}">归还</button>` : ''}
                 </div>
               </td>
@@ -367,10 +410,10 @@
   async function loadAlerts() {
     const data = await api('/api/alerts');
     $('#alert-last-scan').textContent = `后台定时线程上次扫描：${data.lastScanTime || '已运行'}`;
-    if (state.user.role === 'ADMIN' && state.dashboard?.settings) {
+    if (isSuperAdmin() && state.dashboard?.settings) {
       const s = state.dashboard.settings;
       const f = $('#settings-form');
-      ['due_soon_days', 'low_stock_threshold', 'overdue_alert_days', 'daily_fine_rate', 'default_borrow_days'].forEach((k) => {
+      ['due_soon_days', 'low_stock_threshold', 'overdue_alert_days', 'daily_fine_rate', 'default_borrow_days', 'max_renew_times'].forEach((k) => {
         if (f.elements[k] && s[k] !== undefined) f.elements[k].value = s[k];
       });
     }
@@ -415,9 +458,9 @@
         <tbody>
           ${backups.map((b) => `
             <tr>
-              <td class="mono">${esc(b.fileName)}</td>
-              <td class="mono">${(b.sizeBytes / 1024).toFixed(1)} KB</td>
-              <td><button class="btn btn-xs btn-warning" data-restore-file="${esc(b.fileName)}">恢复此备份</button></td>
+              <td class="mono perm-cell">${esc(b.fileName)}</td>
+              <td class="mono nowrap">${(b.sizeBytes / 1024).toFixed(1)} KB</td>
+              <td class="nowrap"><button class="btn btn-xs btn-warning" data-restore-file="${esc(b.fileName)}">恢复此备份</button></td>
             </tr>`).join('')}
         </tbody>
       </table>
@@ -428,6 +471,7 @@
       <div class="kv-row"><span class="kv-key">操作系统</span><span class="kv-val">${esc(runtime.osName)} / ${esc(runtime.osArch)}</span></div>
       <div class="kv-row"><span class="kv-key">MySQL 版本</span><span class="kv-val mono">${esc(runtime.mysqlVersion)}</span></div>
       <div class="kv-row"><span class="kv-key">JVM 堆内存</span><span class="kv-val mono">已用 ${runtime.heapUsedMB} MB / 分配 ${runtime.heapTotalMB} MB / 上限 ${runtime.heapMaxMB} MB</span></div>
+      <div class="kv-row"><span class="kv-key">JDBC 连接池</span><span class="kv-val mono">上限 ${runtime.poolMaxSize} · 当前空闲 ${runtime.poolIdleCount}</span></div>
       <div class="kv-row"><span class="kv-key">JVM 启动参数</span><span class="kv-val mono">${esc((runtime.jvmArgs || []).join(' ') || '默认参数')}</span></div>
       <div class="kv-row"><span class="kv-key">线程池 / 预警扫描</span><span class="kv-val mono">${runtime.workerThreads} 线程 · ${esc(runtime.lastAlertScan)}</span></div>
     `;
@@ -438,12 +482,12 @@
         <tbody>
           ${users.map((u) => `
             <tr>
-              <td class="mono">${esc(u.username)}</td>
-              <td>${esc(u.displayName)}</td>
-              <td>${statusTag(u.role)}</td>
-              <td class="mono muted">${esc(u.permissions)}</td>
-              <td>${statusTag(u.status)}</td>
-              <td>
+              <td class="mono nowrap">${esc(u.username)}</td>
+              <td class="nowrap">${esc(u.displayName)}</td>
+              <td class="nowrap">${statusTag(u.role)}</td>
+              <td class="mono muted perm-cell">${esc(u.permissions)}</td>
+              <td class="nowrap">${statusTag(u.status)}</td>
+              <td class="nowrap">
                 <button class="btn btn-xs btn-ghost" data-edit-user="${esc(u.username)}"
                   data-role="${esc(u.role)}" data-perms="${esc(u.permissions)}" data-status="${esc(u.status)}">权限配置</button>
               </td>
@@ -458,11 +502,11 @@
         <tbody>
           ${logs.map((l) => `
             <tr>
-              <td class="mono">${esc(l.createdAt)}</td>
-              <td class="mono">${esc(l.operator)}</td>
-              <td><span class="tag tag-blue">${esc(l.action)}</span></td>
+              <td class="mono nowrap">${esc(l.createdAt)}</td>
+              <td class="mono nowrap">${esc(l.operator)}</td>
+              <td class="nowrap"><span class="tag tag-blue">${esc(l.action)}</span></td>
               <td>${esc(l.detail)}</td>
-              <td class="mono muted" title="${esc(l.integrityHash)}">${esc(String(l.integrityHash).slice(0, 16))}…</td>
+              <td class="mono muted nowrap" title="${esc(l.integrityHash)}">${esc(String(l.integrityHash).slice(0, 16))}…</td>
             </tr>`).join('')}
         </tbody>
       </table>
@@ -526,8 +570,9 @@
         ev.preventDefault();
         try {
           await api('/api/auth/password', { method: 'POST', json: Object.fromEntries(new FormData(ev.target)) });
-          toast('密码修改成功，下次登录请使用新密码');
+          toast('密码修改成功，旧会话已吊销，请使用新密码重新登录');
           closeModal();
+          doLocalLogout();
         } catch (err) { toast(err.message, 'err'); }
       };
     });
@@ -536,38 +581,50 @@
   $$('.nav-item').forEach((btn) => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
   $('#btn-refresh-all').addEventListener('click', () => switchTab(state.activeTab));
   $('#modal-close').addEventListener('click', closeModal);
-
-  // 首屏快捷借书
-  $('#quick-borrow-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    try {
-      const fd = Object.fromEntries(new FormData(e.target));
-      const rec = await api('/api/borrows/borrow', { method: 'POST', json: fd });
-      toast(`借书成功！单号 #${rec.id}，应还日期 ${rec.dueDate}`);
-      e.target.reset();
-      e.target.elements.borrowDays.value = 30;
-      await loadDashboard();
-    } catch (err) { toast(err.message, 'err'); }
+  $('#modal-backdrop').addEventListener('click', (e) => {
+    if (e.target === $('#modal-backdrop')) closeModal();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('#modal-backdrop').classList.contains('hidden')) closeModal();
   });
 
-  // 首屏快捷还书
+  // 首屏快捷借书（防双击连击）
+  $('#quick-borrow-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button[type="submit"]');
+    await withLock(btn, async () => {
+      try {
+        const fd = Object.fromEntries(new FormData(e.target));
+        const rec = await api('/api/borrows/borrow', { method: 'POST', json: fd });
+        toast(`借书成功！单号 #${rec.id}，应还日期 ${rec.dueDate}`);
+        e.target.reset();
+        e.target.elements.borrowDays.value = state.settings.default_borrow_days || 30;
+        await loadDashboard();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+  });
+
+  // 首屏快捷还书（防双击连击）
   $('#quick-return-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    try {
-      const f = e.target;
-      const rec = await api('/api/borrows/return', {
-        method: 'POST',
-        json: {
-          bookNo: f.elements.bookNo.value.trim(),
-          readerCardNo: f.elements.readerCardNo.value.trim(),
-          payImmediately: f.elements.payImmediately.checked
-        }
-      });
-      toast(`还书成功！${rec.remark}`);
-      f.reset();
-      f.elements.payImmediately.checked = true;
-      await loadDashboard();
-    } catch (err) { toast(err.message, 'err'); }
+    const btn = e.target.querySelector('button[type="submit"]');
+    await withLock(btn, async () => {
+      try {
+        const f = e.target;
+        const rec = await api('/api/borrows/return', {
+          method: 'POST',
+          json: {
+            bookNo: f.elements.bookNo.value.trim(),
+            readerCardNo: f.elements.readerCardNo.value.trim(),
+            payImmediately: f.elements.payImmediately.checked
+          }
+        });
+        toast(`还书成功！${rec.remark}`);
+        f.reset();
+        f.elements.payImmediately.checked = true;
+        await loadDashboard();
+      } catch (err) { toast(err.message, 'err'); }
+    });
   });
 
   // 图书检索与新书入库
@@ -665,14 +722,33 @@
     });
   });
 
-  function downloadFile(path) {
-    const sep = path.includes('?') ? '&' : '?';
-    window.open(`${path}${sep}token=${encodeURIComponent(state.token)}`, '_blank');
+  async function downloadFile(path, fallbackName) {
+    try {
+      const resp = await fetch(path, {
+        headers: state.token ? { Authorization: `Bearer ${state.token}` } : {}
+      });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({ message: `下载失败 (${resp.status})` }));
+        throw new Error(err.message || `下载失败 (${resp.status})`);
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fallbackName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast(`已导出 ${fallbackName}`);
+    } catch (err) {
+      toast(err.message, 'err');
+    }
   }
-  $('#btn-export-borrows-xlsx').onclick = () => downloadFile('/api/reports/borrows?format=xlsx');
-  $('#btn-export-borrows-csv').onclick = () => downloadFile('/api/reports/borrows?format=csv');
-  $('#btn-export-stats-xlsx').onclick = () => downloadFile('/api/reports/stats?format=xlsx');
-  $('#btn-export-stats-csv').onclick = () => downloadFile('/api/reports/stats?format=csv');
+  $('#btn-export-borrows-xlsx').onclick = () => downloadFile('/api/reports/borrows?format=xlsx', '借阅记录清单.xlsx');
+  $('#btn-export-borrows-csv').onclick = () => downloadFile('/api/reports/borrows?format=csv', '借阅记录清单.csv');
+  $('#btn-export-stats-xlsx').onclick = () => downloadFile('/api/reports/stats?format=xlsx', '热门图书统计报表.xlsx');
+  $('#btn-export-stats-csv').onclick = () => downloadFile('/api/reports/stats?format=csv', '热门图书统计报表.csv');
 
   // 报警点配置保存
   $('#settings-form').addEventListener('submit', async (e) => {
@@ -680,18 +756,39 @@
     try {
       const updated = await api('/api/settings', { method: 'PUT', json: Object.fromEntries(new FormData(e.target)) });
       if (state.dashboard) state.dashboard.settings = updated;
+      state.settings = {
+        ...state.settings,
+        ...updated,
+        default_borrow_days: Number(updated.default_borrow_days || 30),
+        max_renew_times: Number(updated.max_renew_times ?? 1)
+      };
       toast('报警点与业务规则配置已更新');
       await loadAlerts();
     } catch (err) { toast(err.message, 'err'); }
   });
 
-  // 立即备份
-  $('#btn-create-backup').addEventListener('click', async () => {
-    try {
-      const info = await api('/api/admin/backups', { method: 'POST', json: { tag: 'manual' } });
-      toast(`备份成功：${info.fileName}（${info.rowCount} 行）`);
-      loadAdmin();
-    } catch (err) { toast(err.message, 'err'); }
+  // 立即备份（防双击）
+  $('#btn-create-backup').addEventListener('click', async (e) => {
+    await withLock(e.currentTarget, async () => {
+      try {
+        const info = await api('/api/admin/backups', { method: 'POST', json: { tag: 'manual' } });
+        toast(`备份成功：${info.fileName}（${info.rowCount} 行）`);
+        loadAdmin();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+  });
+
+  // 校验哈希链完整性
+  $('#btn-verify-logs').addEventListener('click', async (e) => {
+    await withLock(e.currentTarget, async () => {
+      try {
+        const res = await api('/api/admin/logs/verify');
+        const badge = $('#log-verify-badge');
+        badge.className = `tag ${res.valid ? 'tag-green' : 'tag-red'}`;
+        badge.textContent = res.valid ? `校验通过（${res.total}条完整）` : `断链：#${res.brokenId}`;
+        toast(res.message, res.valid ? 'ok' : 'err');
+      } catch (err) { toast(err.message, 'err'); }
+    });
   });
 
   // 委托点击事件（续借、快捷归还、挂失/解冻、缴清、损毁丢失、恢复备份、权限修改、页面跳转）
@@ -702,18 +799,46 @@
       if (btn.dataset.jump) return switchTab(btn.dataset.jump);
 
       if (btn.dataset.renewId) {
-        const rec = await api(`/api/borrows/${btn.dataset.renewId}/renew`, { method: 'POST' });
-        toast(`续借成功！新应还日期：${rec.dueDate}`);
-        return switchTab(state.activeTab);
+        return withLock(btn, async () => {
+          const rec = await api(`/api/borrows/${btn.dataset.renewId}/renew`, { method: 'POST' });
+          toast(`续借成功！新应还日期：${rec.dueDate}`);
+          await switchTab(state.activeTab);
+        });
       }
 
       if (btn.dataset.quickReturnBook) {
-        const rec = await api('/api/borrows/return', {
-          method: 'POST',
-          json: { bookNo: btn.dataset.quickReturnBook, readerCardNo: btn.dataset.quickReturnCard, payImmediately: true }
+        return withLock(btn, async () => {
+          const rec = await api('/api/borrows/return', {
+            method: 'POST',
+            json: { bookNo: btn.dataset.quickReturnBook, readerCardNo: btn.dataset.quickReturnCard, payImmediately: true }
+          });
+          toast(`归还成功！${rec.remark}`);
+          await loadBorrows();
         });
-        toast(`归还成功！${rec.remark}`);
-        return loadBorrows();
+      }
+
+      if (btn.dataset.readerEdit) {
+        const cardNo = btn.dataset.readerEdit;
+        openModal(`编辑读者档案（${cardNo}）`, `
+          <form id="edit-reader-form" class="stack-form">
+            <div class="field"><label>读者姓名</label><input name="name" value="${esc(btn.dataset.name)}" required /></div>
+            <div class="field"><label>联系电话</label><input name="phone" value="${esc(btn.dataset.phone)}" required /></div>
+            <div class="field"><label>证件号码</label><input name="idNumber" value="${esc(btn.dataset.idno)}" /></div>
+            <div class="field"><label>所属单位/班级</label><input name="department" value="${esc(btn.dataset.dept)}" /></div>
+            <button type="submit" class="btn btn-primary">保存修改</button>
+          </form>
+        `, (body) => {
+          body.querySelector('#edit-reader-form').onsubmit = async (ev) => {
+            ev.preventDefault();
+            try {
+              await api(`/api/readers/${cardNo}`, { method: 'PUT', json: Object.fromEntries(new FormData(ev.target)) });
+              toast('读者档案已更新');
+              closeModal();
+              loadReaders();
+            } catch (err) { toast(err.message, 'err'); }
+          };
+        });
+        return;
       }
 
       if (btn.dataset.readerToggle) {
