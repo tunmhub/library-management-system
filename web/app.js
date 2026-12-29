@@ -569,6 +569,175 @@
     `;
   }
 
+  // ==================== 登录页与首页快捷借还：卡片式下拉选项选择器 ====================
+
+  const DEMO_ACCOUNTS = [
+    { user: 'admin',     pass: 'admin123',  name: '系统管理员', badge: '全部权限',   cls: 'tag-blue',  desc: '后台全功能、审计校验与备份恢复' },
+    { user: 'librarian', pass: 'lib123456', name: '馆藏管理员', badge: '受限馆员',   cls: 'tag-green', desc: '图书/读者/借还核销/导出（无系统管理）' },
+    { user: 'R2026001',  pass: '123456',    name: '吴潇远',     badge: '正常可借',   cls: 'tag-green', desc: '计算机2403班 · 可演示自助续借' },
+    { user: 'R2026002',  pass: '123456',    name: '林知夏',     badge: '逾期未还',   cls: 'tag-red',   desc: '有 1 笔超期未还 · 测借书逾期拦截' },
+    { user: 'R2026003',  pass: '123456',    name: '陈墨白',     badge: '欠费 ¥1.20', cls: 'tag-amber', desc: '有未缴滞纳金 · 测借书欠费拦截' },
+    { user: 'R2026004',  pass: '123456',    name: '苏清晏',     badge: '正常可借',   cls: 'tag-green', desc: '计算机2402班 · 当前正常在借 1 册' },
+    { user: 'R2026005',  pass: '123456',    name: '周明远',     badge: '已冻结',     cls: 'tag-red',   desc: '借书卡挂失冻结 + 无自助续借权限' },
+    { user: 'R2026006',  pass: '123456',    name: '许安宁',     badge: '正常可借',   cls: 'tag-green', desc: '计算机2404班 · 当前无在借记录' }
+  ];
+
+  function closeAllPopovers() {
+    $$('.card-popover').forEach((el) => el.classList.add('hidden'));
+    $$('.picker-trigger').forEach((btn) => btn.setAttribute('aria-expanded', 'false'));
+  }
+
+  function renderLoginAccountCards() {
+    const container = $('#login-account-cards');
+    if (!container) return;
+    const curUser = $('#login-username').value.trim();
+    container.innerHTML = DEMO_ACCOUNTS.map((a) => `
+      <button type="button" class="pick-card ${curUser === a.user ? 'is-selected' : ''}" data-pick-login="${esc(a.user)}" data-pick-pass="${esc(a.pass)}">
+        <div class="pick-card-top">
+          <span class="pick-code">${esc(a.user)}</span>
+          <span class="tag ${a.cls}">${esc(a.badge)}</span>
+        </div>
+        <div class="pick-title">${esc(a.name)}</div>
+        <div class="pick-sub" title="${esc(a.desc)}">${esc(a.desc)}</div>
+      </button>
+    `).join('');
+  }
+
+  const btnLoginPicker = $('#btn-login-picker');
+  if (btnLoginPicker) {
+    btnLoginPicker.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const pop = $('#login-account-popover');
+      const willOpen = pop.classList.contains('hidden');
+      closeAllPopovers();
+      if (willOpen) {
+        renderLoginAccountCards();
+        pop.classList.remove('hidden');
+        btnLoginPicker.setAttribute('aria-expanded', 'true');
+      }
+    });
+  }
+
+  async function openQuickPicker(type, triggerBtn) {
+    const pop = $(`#popover-${type}`);
+    if (!pop) return;
+    const willOpen = pop.classList.contains('hidden');
+    closeAllPopovers();
+    if (!willOpen) return;
+
+    pop.classList.remove('hidden');
+    triggerBtn.setAttribute('aria-expanded', 'true');
+    const box = $(`#cards-${type}`);
+    box.innerHTML = '<div class="picker-empty">正在读取实时数据...</div>';
+
+    try {
+      if (type === 'borrow-reader') {
+        const [readers, borrows] = await Promise.all([api('/api/readers'), api('/api/borrows')]);
+        const overdueSet = new Set(borrows.filter((b) => b.status === 'OVERDUE').map((b) => b.readerCardNo));
+        const cur = $('#quick-borrow-form').elements.readerCardNo.value.trim();
+        box.innerHTML = readers.map((r) => {
+          const fine = Number(r.unpaidFine || 0);
+          let badge = '正常可借', cls = 'tag-green';
+          if (r.status === 'FROZEN') { badge = '已冻结(拦)'; cls = 'tag-red'; }
+          else if (fine > 0) { badge = `欠费¥${fine.toFixed(2)}`; cls = 'tag-amber'; }
+          else if (overdueSet.has(r.cardNo)) { badge = '逾期未还(拦)'; cls = 'tag-red'; }
+          return `
+            <button type="button" class="pick-card ${cur === r.cardNo ? 'is-selected' : ''}" data-pick-reader="${esc(r.cardNo)}">
+              <div class="pick-card-top">
+                <span class="pick-code">${esc(r.cardNo)}</span>
+                <span class="tag ${cls}">${esc(badge)}</span>
+              </div>
+              <div class="pick-title">${esc(r.name)}</div>
+              <div class="pick-sub">${esc(r.department || '未填班级')} · 累计借 ${r.totalBorrowCount} 次</div>
+            </button>
+          `;
+        }).join('') || '<div class="picker-empty">暂无读者档案</div>';
+      } else if (type === 'borrow-book') {
+        const books = await api('/api/books');
+        const cur = $('#quick-borrow-form').elements.bookNo.value.trim();
+        box.innerHTML = books.map((b) => {
+          let badge = `可借 ${b.availableCount}/${b.totalCount}`, cls = 'tag-green';
+          if (b.status === 'DAMAGED') { badge = '已损毁(拦)'; cls = 'tag-red'; }
+          else if (b.status === 'LOST') { badge = '已丢失(拦)'; cls = 'tag-gray'; }
+          else if (Number(b.availableCount) <= 0) { badge = '库存0(拦)'; cls = 'tag-red'; }
+          else if (Number(b.availableCount) <= 1) { badge = `低库存 ${b.availableCount}册`; cls = 'tag-amber'; }
+          return `
+            <button type="button" class="pick-card ${cur === b.bookNo ? 'is-selected' : ''}" data-pick-book="${esc(b.bookNo)}">
+              <div class="pick-card-top">
+                <span class="pick-code">${esc(b.bookNo)}</span>
+                <span class="tag ${cls}">${esc(badge)}</span>
+              </div>
+              <div class="pick-title" title="${esc(b.title)}">${esc(b.title)}</div>
+              <div class="pick-sub">${esc(b.author)} · ${esc(b.shelfLocation)}</div>
+            </button>
+          `;
+        }).join('') || '<div class="picker-empty">暂无馆藏图书</div>';
+      } else if (type === 'return-active') {
+        const borrows = await api('/api/borrows');
+        const active = borrows.filter((b) => b.status === 'BORROWED' || b.status === 'OVERDUE');
+        box.innerHTML = active.map((b) => {
+          const isOverdue = b.status === 'OVERDUE';
+          const badge = isOverdue ? `已逾期 ${b.overdueDays}天` : `应还 ${String(b.dueDate).slice(5)}`;
+          const cls = isOverdue ? 'tag-red' : 'tag-blue';
+          return `
+            <button type="button" class="pick-card" data-pick-return-book="${esc(b.bookNo)}" data-pick-return-card="${esc(b.readerCardNo)}">
+              <div class="pick-card-top">
+                <span class="pick-code">${esc(b.bookNo)}</span>
+                <span class="tag ${cls}">${esc(badge)}</span>
+              </div>
+              <div class="pick-title" title="${esc(b.bookTitle)}">${esc(b.bookTitle)}</div>
+              <div class="pick-sub">读者：${esc(b.readerName)} (${esc(b.readerCardNo)})</div>
+            </button>
+          `;
+        }).join('') || '<div class="picker-empty">当前没有待归还的在借记录</div>';
+      }
+    } catch (err) {
+      box.innerHTML = `<div class="picker-empty">${esc(err.message)}</div>`;
+    }
+  }
+
+  $$('.picker-trigger[data-picker]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openQuickPicker(btn.dataset.picker, btn);
+    });
+  });
+
+  document.addEventListener('click', (e) => {
+    const pickLogin = e.target.closest('[data-pick-login]');
+    if (pickLogin) {
+      $('#login-username').value = pickLogin.dataset.pickLogin;
+      $('#login-password').value = pickLogin.dataset.pickPass;
+      $('#login-error').classList.add('hidden');
+      closeAllPopovers();
+      toast(`已填入账号 ${pickLogin.dataset.pickLogin}，点击“立即登录”即可`);
+      return;
+    }
+    const pickReader = e.target.closest('[data-pick-reader]');
+    if (pickReader) {
+      $('#quick-borrow-form').elements.readerCardNo.value = pickReader.dataset.pickReader;
+      closeAllPopovers();
+      return;
+    }
+    const pickBook = e.target.closest('[data-pick-book]');
+    if (pickBook) {
+      $('#quick-borrow-form').elements.bookNo.value = pickBook.dataset.pickBook;
+      closeAllPopovers();
+      return;
+    }
+    const pickRet = e.target.closest('[data-pick-return-book]');
+    if (pickRet) {
+      const f = $('#quick-return-form');
+      f.elements.bookNo.value = pickRet.dataset.pickReturnBook;
+      f.elements.readerCardNo.value = pickRet.dataset.pickReturnCard;
+      closeAllPopovers();
+      return;
+    }
+    if (!e.target.closest('.picker-anchor')) {
+      closeAllPopovers();
+    }
+  });
+
   // ==================== 全局事件绑定 ====================
 
   $('#login-form').addEventListener('submit', async (e) => {
@@ -649,7 +818,10 @@
     if (e.target === $('#modal-backdrop')) closeModal();
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !$('#modal-backdrop').classList.contains('hidden')) closeModal();
+    if (e.key === 'Escape') {
+      closeAllPopovers();
+      if (!$('#modal-backdrop').classList.contains('hidden')) closeModal();
+    }
   });
 
   // 首屏快捷借书（防双击连击）

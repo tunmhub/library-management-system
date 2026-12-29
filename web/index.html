@@ -86,16 +86,29 @@
       <div class="login-panel">
         <div>
           <h2>账号登录</h2>
-          <p class="login-sub">请输入管理员账号或 8 位读者借书卡号</p>
+          <p class="login-sub">已默认预填管理员账号，直接登录或点右侧切换</p>
           <form id="login-form" class="stack-form">
-            <div class="field">
-              <label for="login-username">用户编号 / 读者卡号</label>
-              <input id="login-username" type="text" maxlength="20" autocomplete="username" placeholder="例如 admin 或 R2026001" required />
+            <div class="field picker-anchor">
+              <div class="field-label-row">
+                <label for="login-username">用户编号 / 读者卡号</label>
+                <button type="button" id="btn-login-picker" class="picker-trigger" aria-expanded="false">
+                  <span>选择测试账号（8个）</span>
+                  <svg class="ico ico-xs" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+              </div>
+              <input id="login-username" type="text" maxlength="20" autocomplete="username" value="admin" placeholder="例如 admin 或 R2026001" required />
+              <div id="login-account-popover" class="card-popover hidden" role="listbox" aria-label="测试账号卡片选择">
+                <div class="card-popover-head">
+                  <span>点击任意卡片自动填入账号与密码</span>
+                  <span class="mono muted">共 8 个预置账号</span>
+                </div>
+                <div class="picker-grid" id="login-account-cards"></div>
+              </div>
             </div>
             <div class="field">
               <label for="login-password">登录密码</label>
               <div class="input-wrap">
-                <input id="login-password" type="password" maxlength="20" autocomplete="current-password" placeholder="请输入密码" required />
+                <input id="login-password" type="password" maxlength="20" autocomplete="current-password" value="admin123" placeholder="请输入密码" required />
                 <button type="button" id="btn-toggle-pwd" class="pwd-toggle" aria-label="显示或隐藏密码" title="显示或隐藏密码">
                   <svg class="ico" viewBox="0 0 24 24">
                     <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>
@@ -237,13 +250,39 @@
                 </div>
                 <form id="quick-borrow-form" class="quick-form">
                   <div class="quick-inputs-borrow">
-                    <div class="field">
-                      <label>读者卡号（8位）</label>
-                      <input name="readerCardNo" placeholder="如 R2026001" required />
+                    <div class="field picker-anchor">
+                      <div class="field-label-row">
+                        <label>读者卡号</label>
+                        <button type="button" class="picker-trigger" data-picker="borrow-reader" aria-expanded="false">
+                          <span>选读者</span>
+                          <svg class="ico ico-xs" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+                        </button>
+                      </div>
+                      <input name="readerCardNo" placeholder="如 R2026001" autocomplete="off" required />
+                      <div id="popover-borrow-reader" class="card-popover card-popover-wide hidden">
+                        <div class="card-popover-head">
+                          <span>选择借书读者（实时状态）</span>
+                          <span class="muted">点击卡片自动填入</span>
+                        </div>
+                        <div class="picker-grid" id="cards-borrow-reader"></div>
+                      </div>
                     </div>
-                    <div class="field">
-                      <label>图书编号（10位）</label>
-                      <input name="bookNo" placeholder="如 BK20260001" required />
+                    <div class="field picker-anchor">
+                      <div class="field-label-row">
+                        <label>图书编号</label>
+                        <button type="button" class="picker-trigger" data-picker="borrow-book" aria-expanded="false">
+                          <span>选图书</span>
+                          <svg class="ico ico-xs" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+                        </button>
+                      </div>
+                      <input name="bookNo" placeholder="如 BK20260001" autocomplete="off" required />
+                      <div id="popover-borrow-book" class="card-popover card-popover-wide card-popover-right hidden">
+                        <div class="card-popover-head">
+                          <span>选择馆藏图书（实时库存）</span>
+                          <span class="muted">点击卡片自动填入</span>
+                        </div>
+                        <div class="picker-grid" id="cards-borrow-book"></div>
+                      </div>
                     </div>
                     <div class="field">
                       <label>借阅天数</label>
@@ -264,13 +303,26 @@
                 </div>
                 <form id="quick-return-form" class="quick-form">
                   <div class="quick-inputs-return">
-                    <div class="field">
-                      <label>图书编号（10位）</label>
-                      <input name="bookNo" placeholder="如 BK20260011" required />
+                    <div class="field picker-anchor">
+                      <div class="field-label-row">
+                        <label>图书编号（10位）</label>
+                        <button type="button" class="picker-trigger picker-trigger-teal" data-picker="return-active" aria-expanded="false">
+                          <span>选在借记录</span>
+                          <svg class="ico ico-xs" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+                        </button>
+                      </div>
+                      <input name="bookNo" placeholder="如 BK20260011" autocomplete="off" required />
+                      <div id="popover-return-active" class="card-popover card-popover-wide card-popover-right hidden">
+                        <div class="card-popover-head">
+                          <span>选择当前在借记录（自动填书号与卡号）</span>
+                          <span class="muted">实时流水</span>
+                        </div>
+                        <div class="picker-grid" id="cards-return-active"></div>
+                      </div>
                     </div>
                     <div class="field">
                       <label>读者卡号（多人同借必填）</label>
-                      <input name="readerCardNo" placeholder="仅1人在借时可留空" />
+                      <input name="readerCardNo" placeholder="仅1人在借时可留空" autocomplete="off" />
                     </div>
                   </div>
                   <div class="quick-footer">
